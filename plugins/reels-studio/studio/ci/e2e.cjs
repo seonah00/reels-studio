@@ -99,7 +99,13 @@ async function main() {
   const clips = prepare(ROOT, DATE, { words: useWords, model: 'tiny', log });
   assert.deepEqual(Object.keys(clips), ['a', 'b']);
   assert.equal(clips.b.hasAudio, false);
-  if (!useWords) C.writeJsonAtomic(path.join(datePath, 'work', 'words', 'a.json'), FAKE_WORDS);
+  // 만든 시험 영상은 삐 소리라 받아쓰면 낱말이 0개다. 받아쓰기가 돌았는지만 보고, 뒤 단계는 미리 만든 낱말로 한다.
+  const wordsFile = path.join(datePath, 'work', 'words', 'a.json');
+  if (useWords) assert.ok(Array.isArray(C.readJson(wordsFile)), '받아쓰기 결과 파일');
+  if (!useWords || C.readJson(wordsFile).length === 0) {
+    if (useWords) log('받아쓴 낱말이 없어 미리 만든 낱말로 이어 가요');
+    C.writeJsonAtomic(wordsFile, FAKE_WORDS);
+  }
 
   log('v1 만들기 (샤오홍슈·틱톡)');
   const made = init(ROOT, DATE, ['xhs', 'tiktok']);
