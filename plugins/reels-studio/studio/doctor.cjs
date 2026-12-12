@@ -1,7 +1,7 @@
 'use strict';
 // 설치 점검: 스튜디오에 필요한 것들이 있는지 한 줄씩 보여 준다.
 // 실행: node doctor.cjs <작업 폴더> [--report] [--ci]
-//   --report  남에게 보여 줄 보고서(집 폴더·사용자 이름·키·메일 주소를 지움). 자동으로 보내지 않는다.
+//   --report  남에게 보여 줄 보고서(집 폴더·사용자 이름·키·메일 주소를 지움)를 화면과 작업 폴더의 studio-report.txt에. 자동으로 보내지 않는다.
 //   --ci      하나라도 빠지면 실패 코드로 끝낸다.
 const fs = require('node:fs');
 const os = require('node:os');
@@ -60,10 +60,11 @@ function checkPort() {
 }
 
 // 보고서에서 개인 정보를 지운다.
-function scrub(text) {
+function scrub(text, root) {
   const home = os.homedir();
   const user = os.userInfo().username;
-  let t = text.split(home).join('~');
+  let t = root ? text.split(root).join('<작업 폴더>') : text;
+  t = t.split(home).join('~');
   if (user && user.length > 2) t = t.split(user).join('<사용자>');
   return t
     .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '<메일>')
@@ -81,7 +82,7 @@ async function doctor(root) {
   };
 }
 
-function format(rep, { report = false } = {}) {
+function format(rep, { report = false, root = null } = {}) {
   const lines = [`편집 스튜디오 점검 · ${rep.os}`, `작업 폴더: ${rep.root}`, ''];
   for (const c of rep.checks) {
     lines.push(`${c.ok ? '✓' : '✗'} ${c.name}: ${c.detail}${report && c.path ? ` (${c.path})` : ''}`);
@@ -89,13 +90,20 @@ function format(rep, { report = false } = {}) {
   }
   lines.push('', rep.ok ? '모두 준비됐어요.' : '✗ 표시를 고친 뒤 다시 점검해 주세요.');
   const text = lines.join('\n');
-  return report ? `${scrub(text)}\n\n(이 보고서는 자동으로 보내지 않아요. 필요하면 직접 복사해 보내 주세요.)` : text;
+  return report ? `${scrub(text, root)}\n\n(이 보고서는 자동으로 보내지 않아요. 필요하면 직접 복사해 보내 주세요.)` : text;
 }
 
 if (require.main === module) {
   const root = path.resolve(process.argv.slice(2).find((a) => !a.startsWith('--')) || '.');
   doctor(root).then((rep) => {
-    console.log(format(rep, { report: process.argv.includes('--report') }));
+    const isReport = process.argv.includes('--report');
+    const text = format(rep, { report: isReport, root });
+    console.log(text);
+    if (isReport && fs.existsSync(root)) {
+      const out = path.join(root, 'studio-report.txt');
+      fs.writeFileSync(out, `${text}\n`, 'utf8');
+      console.log(`\n보고서 파일: ${path.basename(out)} (작업 폴더 안). 보내기 전에 한 번 열어 읽어 보세요.`);
+    }
     if (process.argv.includes('--ci') && !rep.ok) process.exit(1);
   });
 }

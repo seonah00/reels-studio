@@ -106,3 +106,15 @@ test('safeJoin keeps paths inside the workspace', () => {
   assert.deepEqual(C.parseVersionName('tiktok_v12'), { platform: 'tiktok', n: 12 });
   assert.equal(C.parseVersionName('v1'), null);
 });
+
+test('doctor report hides home folder, user name, emails and keys', () => {
+  const { scrub } = require('../doctor.cjs');
+  const home = os.homedir();
+  const user = os.userInfo().username;
+  const out = scrub(`${home}/x a@b.com sk-abcdefghijklmn ${user} ${'A1'.repeat(20)}`);
+  assert.ok(!out.includes(home));
+  if (user.length > 2) assert.ok(!out.includes(user));
+  assert.match(out, /<메일>/);
+  assert.equal((out.match(/<키>/g) || []).length, 2);
+  assert.equal(scrub('D:\\홍길동 작업\\.venv', 'D:\\홍길동 작업'), '<작업 폴더>\\.venv');
+});
