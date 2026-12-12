@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>릴스 편집 스튜디오</title>
+<link rel="stylesheet" href="studio.css">
+</head>
+<body>
+
+<!-- ① 시작 화면 -->
+<section id="home" class="home">
+  <h1>릴스 편집 스튜디오</h1>
+  <p class="hint">고칠 영상을 고르세요. 영상은 작업 폴더의 <code>날짜/편집/</code>에서 찾아요. 새 영상은 Claude에게 "샤오홍슈판 만들어줘"처럼 말하면 생겨요.</p>
+  <div id="home-cards"></div>
+</section>
+
+<!-- ② 편집 화면 -->
+<section id="editor" class="editor" hidden>
+  <header class="topbar">
+    <button class="ghost" id="back" title="영상 목록">← 목록</button>
+    <strong id="video-title"></strong>
+    <select id="version" aria-label="플랫폼·버전"></select>
+    <span class="plat-badge" id="plat-badge"></span>
+    <span class="readonly-tag" id="readonly-tag" hidden>이전 버전 · 읽기만</span>
+    <span class="grow"></span>
+    <span class="saved" id="saved"></span>
+    <span class="changes" id="changes">고친 곳 0개</span>
+    <button class="ghost" id="plat-btn">다른 플랫폼판 만들기</button>
+    <button class="primary" id="render-btn">다시 렌더</button>
+    <button class="ghost icon" id="settings-btn" title="설정">⚙</button>
+  </header>
+  <div class="settings" id="settings" hidden>
+    <p><b>설정</b></p>
+    <label><input type="radio" name="delmode" value="dbl" checked> 낱말 지우기: 두 번 누르기</label>
+    <label><input type="radio" name="delmode" value="select"> 낱말 지우기: 고르고 버튼</label>
+    <label><input type="checkbox" id="opt-preview" checked> "고친 대로"에서 고친 자막을 영상 위에 보이기</label>
+  </div>
+  <div class="toast" id="toast" hidden></div>
+
+  <main class="workspace">
+    <section class="stage">
+      <div class="player-wrap">
+        <div class="player" id="player">
+          <video id="vid" playsinline preload="auto"></video>
+          <video id="pv" playsinline preload="auto" muted hidden></video>
+          <div class="noproxy" id="noproxy" hidden>이 원본은 미리보기 파일이 없어요.<br>Claude에게 "스튜디오 준비해줘"라고 하면 만들어요.</div>
+          <div class="hook" id="hook" hidden></div>
+          <div class="cap" id="cap" hidden></div>
+          <div class="safe" id="safe" hidden>
+            <div class="safe-top"></div><div class="safe-bottom"></div><div class="safe-right"></div>
+          </div>
+          <div class="removed-flag" id="removed-flag" hidden>빼기로 한 부분</div>
+          <div class="mode-note" id="mode-note" hidden>고친 대로 · 미리보기(모양은 렌더 뒤 확인)</div>
+        </div>
+      </div>
+      <div class="controls">
+        <button class="ghost" id="play">▶ 재생</button>
+        <span class="time" id="time">0:00.0 / 0:00.0</span>
+        <span class="grow"></span>
+        <div class="seg" role="group" aria-label="보기">
+          <button id="mode-orig" class="on">원래대로</button>
+          <button id="mode-edit">고친 대로</button>
+        </div>
+        <label class="hint"><input type="checkbox" id="safe-toggle"> 안전 영역</label>
+      </div>
+      <div class="timeline" id="timeline">
+        <div class="tl-row"><span class="tl-name">컷</span><div class="tl-track" id="tl-cuts"></div></div>
+        <div class="tl-row"><span class="tl-name">자막</span><div class="tl-track" id="tl-caps"></div></div>
+        <div class="tl-row memo"><span class="tl-name">메모</span><div class="tl-track" id="tl-memos"></div></div>
+        <div class="tl-overlay"><div class="tl-playhead" id="playhead"></div></div>
+      </div>
+      <p class="hint keys">Space 재생·멈춤 · ← → 1초 · Delete 고른 낱말 빼기 · ⌘/Ctrl+Z 되돌리기</p>
+    </section>
+
+    <aside class="side">
+      <nav class="tabs" id="tabs">
+        <button data-tab="cuts" class="on">컷</button>
+        <button data-tab="words">대본</button>
+        <button data-tab="source">원본</button>
+        <button data-tab="caps">자막·훅</button>
+        <button data-tab="style">스타일</button>
+        <button data-tab="memo">메모</button>
+      </nav>
+      <div class="tab-body" id="tab-cuts"></div>
+      <div class="tab-body" id="tab-words" hidden></div>
+      <div class="tab-body" id="tab-source" hidden></div>
+      <div class="tab-body" id="tab-caps" hidden></div>
+      <div class="tab-body" id="tab-style" hidden></div>
+      <div class="tab-body" id="tab-memo" hidden></div>
+    </aside>
+  </main>
+</section>
+
+<div class="modal-bg" id="modal-bg" hidden>
+  <div class="modal" id="modal" role="dialog" aria-modal="true"></div>
+</div>
+
+<script src="cuts.js"></script>
+<script src="app.js"></script>
+<script src="tabs.js"></script>
+</body>
+</html>

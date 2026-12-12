@@ -1,0 +1,3 @@
+{ "id": "soft-talk", "name": "말랑 토크", "desc": "연노랑 굵은 글씨 + 부드러운 그림자",
+  "subs":  { "weight": 900, "size": 66, "color": "#FFF4A3", "stroke": { "color": "#3A2A00", "width": 3 }, "shadow": 5 },
+  "title": { "weight": 900, "size": 110, "color": "#FFF4A3", "stroke": { "color": "#3A2A00", "width": 5 }, "shadow": 8, "y": 0.36 } }

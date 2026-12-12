@@ -1,0 +1,3 @@
+{ "label": "샤오홍슈", "lang": "zh", "langLabel": "중국어", "font": "Noto Sans SC",
+  "safe": { "top": 220, "bottom": 400, "right": 160 }, "maxChars": 14, "cover": "3:4",
+  "notes": "선택 이유와 실제 사용을 앞에. 게시 제목 20자 이내. 표지 3:4" }

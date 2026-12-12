@@ -1,0 +1,116 @@
+'use strict';
+// 렌더 최소판: 컷 이어 붙이기 + 말자막·후킹 문구(ASS, 작업 폴더 fonts/ 글꼴) + 원본 소리(-14 LUFS).
+// 결과: <날짜>/편집/<이름>.mp4 와 <이름>.project.json(고칠 때 기준이 되는 사본). 기존 영상은 덮어쓰지 않는다.
+// 실행: node render.cjs <작업 폴더> <날짜>/work/xhs_v1.json
+const fs = require('node:fs');
+const path = require('node:path');
+const C = require('./lib/common.cjs');
+const { totalDuration } = require('./lib/cuts.cjs');
+const { buildAss } = require('./lib/ass.cjs');
+
+const VIDEO_CHAIN = 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30,format=yuv420p';
+const LOUDNORM = 'loudnorm=I=-14:TP=-1:LRA=11';
+
+function validateProject(p) {
+  if (!p || p.format !== 'reels-studio/1') throw new C.StudioError('스튜디오 project 파일이 아니에요(format이 달라요).');
+  if (!C.parseVersionName(p.name || '')) throw new C.StudioError(`project 이름이 올바르지 않아요: ${p.name} (예: xhs_v1)`);
+  if (!Array.isArray(p.cuts) || !p.cuts.length) throw new C.StudioError('컷이 하나도 없어요.');
+  for (const c of p.cuts) {
+    if (!p.sources[c.clip]) throw new C.StudioError(`컷 ${c.name}의 원본 ${c.clip}이 sources에 없어요.`);
+    if (!(c.dur > 0) || !(c.start >= 0)) throw new C.StudioError(`컷 ${c.name}의 시간이 올바르지 않아요.`);
+  }
+}
+
+function buildFfmpegArgs({ project, datePath, assName, fontsRel, audioOf, outFile }) {
+  const args = ['-hide_banner', '-y'];
+  const filters = [];
+  const anyAudio = project.cuts.some((c) => audioOf[c.clip]);
+  let input = 0;
+  const pairs = [];
+  for (const c of project.cuts) {
+    const src = path.join(datePath, project.sources[c.clip]);
+    args.push('-ss', String(c.start), '-t', String(c.dur), '-i', src);
+    const vi = input;
+    input += 1;
+    filters.push(`[${vi}:v]${VIDEO_CHAIN},tpad=stop_mode=clone:stop_duration=1,trim=duration=${c.dur},setpts=PTS-STARTPTS[v${vi}]`);
+    let aLabel = null;
+    if (anyAudio) {
+      if (audioOf[c.clip]) {
+        filters.push(`[${vi}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration=${c.dur},asetpts=PTS-STARTPTS[a${vi}]`);
+        aLabel = `a${vi}`;
+      } else {
+        args.push('-f', 'lavfi', '-t', String(c.dur), '-i', 'anullsrc=r=48000:cl=stereo');
+        const ai = input;
+        input += 1;
+        filters.push(`[${ai}:a]aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS[a${vi}]`);
+        aLabel = `a${vi}`;
+      }
+    }
+    pairs.push(`[v${vi}]${aLabel ? `[${aLabel}]` : ''}`);
+  }
+  const n = project.cuts.length;
+  filters.push(`${pairs.join('')}concat=n=${n}:v=1:a=${anyAudio ? 1 : 0}[vc]${anyAudio ? '[ac]' : ''}`);
+  filters.push(`[vc]ass=filename=${assName}:fontsdir=${fontsRel}[vo]`);
+  if (anyAudio) filters.push(`[ac]${LOUDNORM},aresample=48000[ao]`);
+  args.push('-filter_complex', filters.join(';'), '-map', '[vo]');
+  if (anyAudio) args.push('-map', '[ao]', '-c:a', 'aac', '-b:a', '192k');
+  args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-r', '30', '-movflags', '+faststart', outFile);
+  return args;
+}
+
+function render(root, projectFile, { force = false, log = () => {} } = {}) {
+  const project = C.readJson(projectFile);
+  validateProject(project);
+  const datePath = C.dateDirPath(root, project.date);
+  const work = path.join(datePath, C.WORK_DIR);
+  const editDir = C.editDirPath(datePath);
+  fs.mkdirSync(editDir, { recursive: true });
+  const outFile = path.join(editDir, `${project.name}.mp4`);
+  if (fs.existsSync(outFile) && !force) throw new C.StudioError(`이미 있어요: ${project.name}.mp4 — 덮어쓰지 않고 새 버전(vN+1)으로 만들어 주세요.`);
+
+  const fontsDir = path.join(root, 'fonts');
+  if (!fs.existsSync(fontsDir) || !fs.readdirSync(fontsDir).some((f) => /\.(ttf|otf)$/i.test(f))) {
+    throw new C.StudioError('작업 폴더 fonts/에 글꼴이 없어요. /studio-doctor 로 점검해 주세요.');
+  }
+  const platform = C.loadPlatform(project.platform);
+  const style = C.loadStyle(root, project.style || 'basic');
+  if (project.needsTranslation) log(`주의: ${project.name}은 아직 번역 전이에요(자막이 한국어로 나와요).`);
+
+  const audioOf = {};
+  for (const clip of new Set(project.cuts.map((c) => c.clip))) {
+    audioOf[clip] = C.probe(path.join(datePath, project.sources[clip])).hasAudio;
+  }
+  const assName = `${project.name}.ass`;
+  fs.writeFileSync(path.join(work, assName), buildAss({ project, style, platform }), 'utf8');
+  const fontsRel = path.relative(work, fontsDir).split(path.sep).join('/');
+  const tmpOut = path.join(editDir, `${project.name}.rendering.mp4`);
+  const args = buildFfmpegArgs({ project, datePath, assName, fontsRel, audioOf, outFile: tmpOut });
+
+  const ffmpeg = C.requireAssFfmpeg();
+  const res = C.run(ffmpeg, args, { cwd: work, allowFail: true });
+  const logFile = path.join(work, `${project.name}.ffmpeg.txt`);
+  fs.writeFileSync(logFile, `ffmpeg ${args.map((a) => (/\s/.test(a) ? JSON.stringify(a) : a)).join(' ')}\n\n${res.stderr || ''}`, 'utf8');
+  if (res.status !== 0) {
+    fs.rmSync(tmpOut, { force: true });
+    const tail = (res.stderr || '').trim().split(/\r?\n/).slice(-12).join('\n');
+    throw new C.StudioError(`렌더 실패 (기록: ${path.relative(root, logFile)})\n${tail}`);
+  }
+  fs.renameSync(tmpOut, outFile);
+  const snapshot = { ...project, rendered: { at: new Date().toISOString(), duration: totalDuration(project.cuts), video: `${project.name}.mp4` } };
+  C.writeJsonAtomic(path.join(editDir, `${project.name}.project.json`), snapshot);
+  return { video: outFile, duration: snapshot.rendered.duration };
+}
+
+if (require.main === module) {
+  const [root, file] = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+  try {
+    if (!root || !file) throw new C.StudioError('사용법: node render.cjs <작업 폴더> <project.json>');
+    const res = render(path.resolve(root), path.resolve(root, file), { force: process.argv.includes('--force'), log: (m) => console.log(m) });
+    console.log(JSON.stringify({ ok: true, ...res }));
+  } catch (err) {
+    console.error(err instanceof C.StudioError ? err.message : err);
+    process.exit(1);
+  }
+}
+
+module.exports = { render, buildFfmpegArgs, validateProject };

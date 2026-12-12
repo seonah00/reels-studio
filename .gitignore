@@ -1,0 +1,5 @@
+node_modules/
+ci-out/
+.venv/
+*.rendering.mp4
+.DS_Store

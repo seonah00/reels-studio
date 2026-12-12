@@ -1,0 +1,55 @@
+name: test
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  studio:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: plugins/reels-studio/studio
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # 자막을 그리려면 libass가 든 ffmpeg가 필요하다.
+      - name: ffmpeg (Windows, Gyan full build)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg-full -y --no-progress
+      - name: ffmpeg (macOS, ffmpeg-full)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg-full
+
+      - name: 받아쓰기 도구
+        run: python -m pip install faster-whisper numpy
+
+      - name: 단위 시험
+        run: node --test test/
+
+      - name: 글꼴
+        run: node fonts.cjs "${{ runner.temp }}/ws"
+
+      - name: 설치 점검
+        run: node doctor.cjs "${{ runner.temp }}/ws" --ci
+
+      - name: 처음부터 끝까지 (받아쓰기 포함)
+        run: node ci/e2e.cjs --out "${{ runner.temp }}/ci-out" --words
+
+      - name: 결과 올리기
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-out-${{ matrix.os }}
+          path: ${{ runner.temp }}/ci-out
+          if-no-files-found: ignore

@@ -1,0 +1,755 @@
+'use strict';
+// 편집 스튜디오 페이지: 불러오기·저장·재생·타임라인·위쪽 막대·창. 탭 화면은 tabs.js, 컷 계산 일부는 cuts.js(서버와 같은 코드).
+
+const $ = (id) => document.getElementById(id);
+const clone = (v) => JSON.parse(JSON.stringify(v));
+const MARGIN = Cuts.MARGIN;
+const MIN_PIECE = Cuts.MIN_PIECE;
+const POS_Y = { top: 0.22, middle: 0.5 };
+const FILLER_RE = /^(음+|어+|아+|그+|저기|um+|uh+|嗯+|呃+)[.,?!…]*$/i;
+const PAUSE_SEC = 0.6;
+const SAVE_DELAY = 400;
+const POLL_MS = 4000;
+const SAY = { apply: '스튜디오 반영해줘', hooks: '후킹 문구 다른 안 3개 더 줘', style: '이 레퍼런스로 스타일 만들어줘' };
+
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  Object.entries(attrs).forEach(([k, v]) => {
+    if (v == null || v === false) return;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k === 'style' && typeof v === 'object') Object.entries(v).forEach(([sk, sv]) => (sk.startsWith('--') ? el.style.setProperty(sk, sv) : (el.style[sk] = sv)));
+    else el.setAttribute(k, v === true ? '' : v);
+  });
+  kids.flat().forEach((c) => c != null && c !== false && el.append(c.nodeType ? c : String(c)));
+  return el;
+}
+
+function fmt(sec, tenth = true) {
+  const s = Math.max(0, sec || 0);
+  const m = Math.floor(s / 60);
+  const r = s - m * 60;
+  return `${m}:${(tenth ? r.toFixed(1) : Math.floor(r).toString()).padStart(tenth ? 4 : 2, '0')}`;
+}
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  let json;
+  try {
+    json = await res.json();
+  } catch {
+    throw new Error(`서버 응답을 읽지 못했어요 (${res.status}).`);
+  }
+  if (!json.ok) throw new Error(json.error || `요청 실패 (${res.status})`);
+  return json.data;
+}
+
+// ---------- 상태 ----------
+
+const S = {
+  list: [], platforms: {}, B: null, words: {}, wordIndex: new Map(),
+  base: null, edits: null, memos: [], styles: [], hooks: null,
+  mode: 'orig', t: 0, playing: false, undo: [], sel: [], tab: 'cuts',
+  delMode: 'dbl', capPreview: true, addSeq: 0, seenVersions: new Set(),
+  src: { clip: null, in: null, out: null, after: null },
+  saving: false, dirty: false,
+};
+
+const V = () => S.B.video;
+const E = () => S.edits;
+const P = () => S.platforms[V().platform] || { label: '?', langLabel: '', lang: 'ko', safe: { top: 220, bottom: 380 } };
+const isReadonly = () => !S.base || !V().latest;
+const allWords = () => Object.values(S.words).flat();
+const wordById = (id) => S.wordIndex.get(id);
+const styleById = (id) => S.styles.find((s) => s.id === id) || S.styles[0] || { id, name: id, subs: {}, title: {} };
+const clipIds = () => Object.keys(S.B.sources || {});
+
+// 받아쓴 낱말에 id를 붙이고, 0.6초 넘는 쉼은 "(쉼)" 낱말로 끼워 넣는다(뺄 수 있게).
+function buildWords(raw) {
+  const out = {};
+  S.wordIndex = new Map();
+  for (const [clip, list] of Object.entries(raw || {})) {
+    const words = [];
+    list.forEach((w, i) => {
+      const prev = list[i - 1];
+      if (prev && w.s - prev.e > PAUSE_SEC) words.push({ id: `${clip}p${i}`, clip, w: '(쉼)', s: prev.e, e: w.s, pause: true });
+      words.push({ id: `${clip}${i}`, clip, w: w.w, s: w.s, e: w.e, filler: FILLER_RE.test(w.w) });
+    });
+    words.forEach((w) => S.wordIndex.set(w.id, w));
+    out[clip] = words;
+  }
+  return out;
+}
+
+function captionsFromProject(p) {
+  return (p.subs?.items || []).map((c) => ({ id: c.id, clip: c.clip, s: c.s, e: c.e, text: c.text, ko: c.ko ?? c.text, pos: c.pos ?? null }));
+}
+
+// 저장된 edits.json을 화면 상태로(아직 반영 안 된 것만).
+function editsFromSaved(saved, base) {
+  const e = {
+    removeWords: [], removeCuts: [], addCuts: [], subsPosition: base.subsPosition, style: base.style,
+    hook: clone(base.hook), captions: clone(base.captions),
+  };
+  if (!saved || saved.request?.done) return e;
+  for (const r of saved.removeWords || []) {
+    const w = (S.words[r.clip] || []).find((x) => Math.abs(x.s - r.s) < 0.02 && Math.abs(x.e - r.e) < 0.02);
+    if (w) e.removeWords.push(w.id);
+  }
+  e.removeCuts = (saved.removeCuts || []).map((r) => r.cut).filter((n) => base.cuts.some((c) => c.name === n));
+  e.addCuts = (saved.addCuts || []).map((a, i) => ({ name: a.id || `add-${i + 1}`, clip: a.clip, start: a.start, dur: a.dur, after: a.after }));
+  S.addSeq = e.addCuts.length;
+  for (const c of saved.captions || []) {
+    const idx = e.captions.findIndex((x) => x.id === c.id);
+    const item = { id: c.id, clip: c.clip, s: c.s, e: c.e, text: c.text ?? '', ko: c.ko ?? e.captions[idx]?.ko ?? '', pos: c.pos ?? null, gone: !!c.gone };
+    if (idx >= 0) e.captions[idx] = item;
+    else e.captions.push(item);
+  }
+  if (saved.subsPosition) e.subsPosition = saved.subsPosition;
+  if (saved.style) e.style = saved.style;
+  if (saved.hook) e.hook = { text: saved.hook.text, ko: saved.hook.ko || '', until: saved.hook.until };
+  return e;
+}
+
+// ---------- 컷 계산 ----------
+
+function cutsWithAdded() {
+  const out = [];
+  const placed = new Set();
+  S.base.cuts.forEach((c) => {
+    out.push({ ...c, added: false });
+    E().addCuts.filter((a) => a.after === c.name).forEach((a) => { out.push({ ...a, added: true }); placed.add(a.name); });
+  });
+  E().addCuts.filter((a) => !placed.has(a.name)).forEach((a) => out.push({ ...a, added: true }));
+  return out;
+}
+
+function removedIntervals(clip, s0, s1) {
+  const ivs = E().removeWords.map(wordById).filter((w) => w && w.clip === clip)
+    .map((w) => [Math.max(s0, w.s - MARGIN), Math.min(s1, w.e + MARGIN)]).filter(([a, b]) => b > a)
+    .sort((x, y) => x[0] - y[0]);
+  return ivs.reduce((acc, iv) => {
+    const last = acc[acc.length - 1];
+    if (last && iv[0] <= last[1]) last[1] = Math.max(last[1], iv[1]);
+    else acc.push([...iv]);
+    return acc;
+  }, []);
+}
+
+function keepPieces(c) {
+  const s1 = c.start + c.dur;
+  const pieces = [];
+  let cur = c.start;
+  removedIntervals(c.clip, c.start, s1).forEach(([a, b]) => {
+    if (a - cur >= MIN_PIECE) pieces.push([cur, a]);
+    cur = b;
+  });
+  if (s1 - cur >= MIN_PIECE) pieces.push([cur, s1]);
+  return pieces;
+}
+
+function segments(mode = S.mode) {
+  let t = 0;
+  const segs = [];
+  const push = (name, c, s0, s1, added) => {
+    segs.push({ name, base: c.name, clip: c.clip, s0, s1, t0: t, t1: t + (s1 - s0), added });
+    t += s1 - s0;
+  };
+  if (!S.base) return segs;
+  if (mode === 'orig') {
+    S.base.cuts.forEach((c) => push(c.name, c, c.start, c.start + c.dur, false));
+    return segs;
+  }
+  cutsWithAdded().filter((c) => !E().removeCuts.includes(c.name)).forEach((c) => {
+    keepPieces(c).forEach(([a, b], i) => push(i ? `${c.name}-${i + 1}` : c.name, c, a, b, c.added));
+  });
+  return segs;
+}
+
+const total = (segs = segments()) => (segs.length ? segs[segs.length - 1].t1 : 0);
+const segAt = (t, segs = segments()) => segs.find((g) => t >= g.t0 && t < g.t1) || segs[segs.length - 1];
+function timeOf(clip, srcT, segs = segments()) {
+  const g = segs.find((x) => x.clip === clip && srcT >= x.s0 - 0.001 && srcT < x.s1);
+  return g ? g.t0 + (srcT - g.s0) : null;
+}
+const srcAt = (t, g = segAt(t)) => (g ? g.s0 + (t - g.t0) : 0);
+function capStart(c, segs = segments()) {
+  const g = segs.find((x) => x.clip === c.clip && x.s1 > c.s + 0.05 && x.s0 < c.e - 0.05);
+  return g ? g.t0 + Math.max(0, c.s - g.s0) : null;
+}
+
+function removedRangesOrig() {
+  const ranges = [];
+  segments('orig').forEach((g) => {
+    if (E().removeCuts.includes(g.name)) { ranges.push([g.t0, g.t1]); return; }
+    removedIntervals(g.clip, g.s0, g.s1).forEach(([a, b]) => ranges.push([g.t0 + a - g.s0, g.t0 + b - g.s0]));
+  });
+  return ranges;
+}
+
+const captionAt = (clip, src) => E().captions.find((c) => !c.gone && c.clip === clip && src >= c.s && src < c.e) || null;
+
+function changedCaptions() {
+  return E().captions.filter((c) => {
+    const b = S.base.captions.find((x) => x.id === c.id);
+    return !b || c.gone || b.text !== c.text || (b.pos ?? null) !== (c.pos ?? null);
+  });
+}
+const hookChanged = () => E().hook.text !== S.base.hook.text || E().hook.until !== S.base.hook.until;
+
+function changeCount() {
+  if (!S.base) return 0;
+  const e = E();
+  return e.removeWords.length + e.removeCuts.length + e.addCuts.length + changedCaptions().length
+    + (hookChanged() ? 1 : 0) + (e.style !== S.base.style ? 1 : 0) + (e.subsPosition !== S.base.subsPosition ? 1 : 0);
+}
+
+// ---------- 저장 ----------
+
+function editsJson(withRequest = false) {
+  const e = E();
+  return {
+    removeWords: e.removeWords.map(wordById).filter(Boolean).map((w) => ({ id: w.id, clip: w.clip, s: w.s, e: w.e, text: w.w, done: false })),
+    removeCuts: e.removeCuts.map((cut, i) => ({ id: `c${i + 1}`, cut, done: false })),
+    addCuts: e.addCuts.map((a) => ({ id: a.name, clip: a.clip, start: a.start, dur: a.dur, after: a.after, done: false })),
+    captions: changedCaptions().map((c) => ({
+      id: c.id, clip: c.clip, s: c.s, e: c.e, from: S.base.captions.find((x) => x.id === c.id)?.text ?? null,
+      text: c.gone ? null : c.text, ko: c.ko || '', pos: c.pos ?? null, gone: !!c.gone, done: false,
+    })),
+    subsPosition: e.subsPosition,
+    style: e.style,
+    hook: { text: e.hook.text, ko: e.hook.ko || '', until: e.hook.until, from: S.base.hook.text, done: false },
+    request: withRequest ? { at: new Date().toISOString(), done: false, doneIn: null } : null,
+  };
+}
+
+let saveTimer = 0;
+function scheduleSave() {
+  S.dirty = true;
+  $('saved').textContent = '저장 중…';
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => saveNow().catch(() => {}), SAVE_DELAY);
+}
+
+async function saveNow(withRequest = false) {
+  clearTimeout(saveTimer);
+  try {
+    await api(`/api/edits?video=${encodeURIComponent(V().id)}`, editsJson(withRequest));
+    S.dirty = false;
+    $('saved').textContent = '저장됨';
+  } catch (err) {
+    $('saved').textContent = '저장 안 됨';
+    toast(`저장하지 못했어요: ${err.message}`);
+    throw err;
+  }
+}
+
+// ---------- 고치기 · 되돌리기 ----------
+
+function commit(fn) {
+  if (isReadonly()) { toast(S.base ? '이전 버전은 고칠 수 없어요. 최신 버전을 열어 주세요.' : '이 영상은 스튜디오로 만든 게 아니라 고칠 수 없어요.'); return false; }
+  S.undo.push(JSON.stringify(E()));
+  fn(E());
+  afterChange();
+  return true;
+}
+
+function undo() {
+  const snap = S.undo.pop();
+  if (!snap) { toast('되돌릴 게 없어요.'); return; }
+  S.edits = JSON.parse(snap);
+  afterChange();
+  toast('되돌렸어요.');
+}
+
+function afterChange() {
+  scheduleSave();
+  S.t = Math.min(S.t, Math.max(0, total() - 0.01));
+  renderAll();
+}
+
+// ---------- 영상 ----------
+
+const vid = () => $('vid');
+const pv = () => $('pv');
+const proxyUrl = (clip) => `/proxy?video=${encodeURIComponent(V().id)}&clip=${clip}`;
+
+function capStyle(el, styleId, pos, scale = 1) {
+  const st = styleById(styleId).subs || {};
+  const plat = P();
+  const bottomY = (1920 - (plat.safe?.bottom || 380) - 30) / 1920;
+  const y = pos === 'top' || pos === 'middle' ? POS_Y[pos] : bottomY;
+  const px = (n) => `${((n || 0) / 1080) * 100 * scale}cqw`;
+  Object.assign(el.style, {
+    top: `${y * 100}%`, transform: pos === 'middle' ? 'translateY(-50%)' : pos === 'top' ? 'none' : 'translateY(-100%)',
+    color: st.color || '#fff', fontWeight: st.weight || 800, fontSize: px(st.size || 62), lineHeight: 1.25,
+    WebkitTextStroke: st.stroke?.width ? `${px(st.stroke.width * 2)} ${st.stroke.color}` : '0', paintOrder: 'stroke fill',
+    textShadow: st.shadow ? `0 ${px(st.shadow)} ${px(st.shadow * 3)} rgba(0,0,0,.6)` : 'none',
+  });
+}
+
+function hookStyle(el, styleId) {
+  const st = styleById(styleId).title || {};
+  const px = (n) => `${((n || 0) / 1080) * 100}cqw`;
+  Object.assign(el.style, {
+    top: `${(st.y || 0.36) * 100}%`, color: st.color || '#fff', fontWeight: st.weight || 900, fontSize: px(st.size || 104),
+    WebkitTextStroke: st.stroke?.width ? `${px(st.stroke.width * 2)} ${st.stroke.color}` : '0', paintOrder: 'stroke fill',
+    textShadow: st.shadow ? `0 ${px(st.shadow)} ${px(st.shadow * 3)} rgba(0,0,0,.6)` : 'none',
+  });
+}
+
+// "고친 대로": 미리보기 파일을 컷마다 갈아 끼우며 재생한다.
+function syncProxy(force = false) {
+  const g = segAt(S.t);
+  if (!g) return;
+  const src = S.B.sources[g.clip];
+  const has = src && src.proxy;
+  $('noproxy').hidden = !!has;
+  pv().hidden = !has;
+  if (!has) return;
+  const url = proxyUrl(g.clip);
+  const want = srcAt(S.t, g);
+  if (pv().dataset.clip !== g.clip) {
+    pv().dataset.clip = g.clip;
+    pv().src = url;
+    pv().currentTime = want;
+  } else if (force || Math.abs(pv().currentTime - want) > 0.25) {
+    pv().currentTime = want;
+  }
+  if (S.playing && pv().paused) pv().play().catch(() => {});
+  if (!S.playing && !pv().paused) pv().pause();
+  pv().muted = false;
+}
+
+function renderPlayer() {
+  if (!S.B) return;
+  const isEdit = S.mode === 'edit' && S.base;
+  vid().hidden = isEdit;
+  $('mode-note').hidden = !isEdit;
+  if (!isEdit) {
+    pv().hidden = true;
+    $('noproxy').hidden = true;
+    if (!pv().paused) pv().pause();
+  }
+  const segs = segments();
+  const g = segAt(S.t, segs);
+  const capEl = $('cap');
+  const hookEl = $('hook');
+  capEl.hidden = true;
+  hookEl.hidden = true;
+  if (isEdit && g) {
+    const c = S.capPreview ? captionAt(g.clip, srcAt(S.t, g)) : null;
+    if (c) {
+      capEl.textContent = c.text;
+      capStyle(capEl, E().style, c.pos || E().subsPosition);
+      capEl.hidden = false;
+    }
+    if (S.capPreview && E().hook.text && S.t < E().hook.until) {
+      hookEl.textContent = E().hook.text;
+      hookStyle(hookEl, E().style);
+      hookEl.hidden = false;
+    }
+  }
+  const inRemoved = S.base && S.mode === 'orig' && removedRangesOrig().some(([a, b]) => S.t >= a && S.t < b);
+  $('removed-flag').hidden = !inRemoved;
+  $('time').textContent = `${fmt(S.t)} / ${fmt(S.base ? total(segs) : vid().duration)}`;
+  $('play').textContent = S.playing ? '❚❚ 멈춤' : '▶ 재생';
+}
+
+// ---------- 타임라인 ----------
+
+function block(cls, text, t0, t1, tot, title) {
+  return h('div', { class: `tl-block ${cls}`, title: title || text, style: { left: `${(t0 / tot) * 100}%`, width: `${((t1 - t0) / tot) * 100}%` } }, text);
+}
+
+function renderTimeline() {
+  if (!S.base) {
+    const tot = vid().duration || 1;
+    $('tl-cuts').replaceChildren();
+    $('tl-caps').replaceChildren();
+    $('tl-memos').replaceChildren(...S.memos.map((m) => h('div', { class: `tl-memo ${m.done ? 'done' : ''}`, title: m.text, style: { left: `${(m.time / tot) * 100}%` } }, '●')));
+    $('playhead').style.left = `${(S.t / tot) * 100}%`;
+    return;
+  }
+  const segs = segments();
+  const tot = total(segs) || 1;
+  const cur = segAt(S.t, segs);
+  $('tl-cuts').replaceChildren(...segs.map((g, i) => block(`${i % 2 ? 'alt' : ''} ${g.added ? 'added' : ''} ${g === cur ? 'cur' : ''}`, g.name, g.t0, g.t1, tot, `${g.name} · ${(g.t1 - g.t0).toFixed(1)}초`)));
+  if (S.mode === 'orig') {
+    removedRangesOrig().forEach(([a, b]) => $('tl-cuts').append(h('div', { class: 'tl-hatch', style: { left: `${(a / tot) * 100}%`, width: `${((b - a) / tot) * 100}%` } })));
+    E().addCuts.forEach((a) => {
+      const g = [...segs].reverse().find((x) => x.name === a.after || x.name.startsWith(`${a.after}-`));
+      if (g) $('tl-cuts').append(h('div', { class: 'tl-ins', title: `여기에 ${a.name} 추가`, style: { left: `${(g.t1 / tot) * 100}%` } }));
+    });
+  }
+  const caps = [];
+  E().captions.filter((c) => !c.gone).forEach((c) => segs.forEach((g) => {
+    if (g.clip !== c.clip) return;
+    const a = Math.max(c.s, g.s0);
+    const b = Math.min(c.e, g.s1);
+    if (b - a > 0.05) caps.push(block('cap', c.text, g.t0 + a - g.s0, g.t0 + b - g.s0, tot));
+  }));
+  if (E().hook.text) caps.unshift(block('hook', `훅: ${E().hook.text}`, 0, Math.min(E().hook.until, tot), tot));
+  $('tl-caps').replaceChildren(...caps);
+  // 메모 시간은 렌더된 영상(원래대로) 기준이라 원래대로 보기에서만 점을 찍는다.
+  $('tl-memos').replaceChildren(...(S.mode === 'orig' ? S.memos : []).filter((m) => m.time <= tot).map((m) =>
+    h('div', { class: `tl-memo ${m.done ? 'done' : ''}`, title: m.text, style: { left: `${(m.time / tot) * 100}%` } }, '●')));
+  $('playhead').style.left = `${(S.t / tot) * 100}%`;
+}
+
+function seek(t) {
+  const max = S.base ? total() : vid().duration || 0;
+  S.t = Math.max(0, Math.min(t, Math.max(0, max - 0.01)));
+  if (S.mode === 'orig' || !S.base) vid().currentTime = S.t;
+  else syncProxy(true);
+  renderPlayer();
+  renderTimeline();
+  onTickTabs();
+}
+
+function seekToWord(w) {
+  const t = timeOf(w.clip, w.s);
+  if (t == null) { toast(S.mode === 'edit' ? '고친 대로 보기에서는 빠진 낱말이에요.' : '지금 영상에 안 쓰인 부분이에요.'); return; }
+  seek(t);
+}
+
+function setPlaying(on) {
+  S.playing = on;
+  if (S.mode === 'orig' || !S.base) {
+    if (on) vid().play().catch(() => { S.playing = false; });
+    else vid().pause();
+  } else syncProxy();
+  renderPlayer();
+}
+
+// ---------- 위쪽 막대 · 알림 ----------
+
+function versionLabel(v) {
+  const p = S.platforms[v.platform];
+  return v.platform ? `${p ? p.label : v.platform} v${v.n}${v.latest ? ' (최신)' : ''}` : v.name;
+}
+
+function renderTopbar() {
+  const n = changeCount();
+  $('changes').textContent = S.base ? `고친 곳 ${n}개` : '';
+  $('render-btn').disabled = isReadonly() || n === 0;
+  $('render-btn').hidden = !S.base;
+  $('plat-btn').hidden = !S.base;
+  $('readonly-tag').hidden = !S.base || !isReadonly();
+  $('readonly-tag').textContent = S.base ? '이전 버전 · 읽기만' : '';
+  $('mode-orig').classList.toggle('on', S.mode === 'orig');
+  $('mode-edit').classList.toggle('on', S.mode === 'edit');
+  $('mode-edit').disabled = !S.base;
+  const groups = {};
+  for (const v of S.B.siblings) (groups[v.platform || '-'] ||= []).push(v);
+  $('version').replaceChildren(...Object.entries(groups).map(([pid, list]) => h('optgroup', { label: S.platforms[pid] ? `${S.platforms[pid].label} · ${S.platforms[pid].langLabel}` : '스튜디오 밖에서 만든 영상' },
+    ...list.sort((a, b) => (a.n || 0) - (b.n || 0)).map((v) => h('option', { value: v.id, selected: v.id === V().id }, versionLabel(v))))));
+  const pb = $('plat-badge');
+  pb.hidden = !V().platform;
+  pb.textContent = V().platform ? `${P().label} · ${P().langLabel} 자막` : '';
+  $('safe').style.setProperty('--safe-top', P().safe?.top ?? 220);
+  $('safe').style.setProperty('--safe-bottom', P().safe?.bottom ?? 380);
+  $('video-title').textContent = V().date;
+}
+
+let toastTimer = 0;
+function toast(msg, action) {
+  const el = $('toast');
+  el.replaceChildren(h('span', {}, msg), ...(action ? [h('button', { class: 'ghost small', onclick: () => { el.hidden = true; action.fn(); } }, action.label)] : []));
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, action ? 12000 : 2800);
+}
+
+// ---------- 창 ----------
+
+function openModal(...kids) {
+  $('modal').replaceChildren(...kids);
+  $('modal-bg').hidden = false;
+  $('modal').querySelector('button')?.focus();
+}
+const closeModal = () => { $('modal-bg').hidden = true; };
+$('modal-bg').addEventListener('click', (ev) => { if (ev.target === $('modal-bg')) closeModal(); });
+
+async function copyText(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+    btn.textContent = '복사됨';
+  } catch {
+    btn.textContent = '직접 복사해 주세요';
+  }
+}
+
+function sayBox(phrase) {
+  const copyBtn = h('button', { class: 'ghost small' }, '복사');
+  copyBtn.addEventListener('click', () => copyText(phrase, copyBtn));
+  return h('div', { class: 'say' }, h('span', { class: 'grow' }, phrase), copyBtn);
+}
+
+function summaryList() {
+  const e = E();
+  const open = S.memos.filter((m) => !m.done).length;
+  const items = [
+    e.removeCuts.length && `컷 빼기 ${e.removeCuts.length}개 (${e.removeCuts.join(', ')})`,
+    e.removeWords.length && `낱말 빼기 ${e.removeWords.length}개`,
+    e.addCuts.length && `컷 추가 ${e.addCuts.length}개`,
+    changedCaptions().length && `자막 고침 ${changedCaptions().length}곳`,
+    e.subsPosition !== S.base.subsPosition && `자막 기본 위치: ${{ top: '위', middle: '가운데', bottom: '아래' }[e.subsPosition]}`,
+    hookChanged() && `후킹 문구: "${e.hook.text}" (${e.hook.until}초)`,
+    e.style !== S.base.style && `스타일: ${styleById(e.style).name}`,
+    open && `반영 안 된 메모 ${open}개(Claude가 함께 반영)`,
+  ].filter(Boolean);
+  return h('ul', {}, items.map((x) => h('li', {}, x)));
+}
+
+function openRenderModal() {
+  const pre = h('pre', { class: 'json', hidden: true }, JSON.stringify(editsJson(true), null, 2));
+  openModal(
+    h('h2', {}, '다시 렌더'),
+    h('p', { class: 'hint' }, `${V().name}에서 고친 것을 모아 요청을 남겨요. 실제 렌더는 Claude가 해요.`),
+    summaryList(),
+    h('button', { class: 'ghost small', onclick: () => { pre.hidden = !pre.hidden; } }, '저장될 파일(edits.json) 보기'),
+    pre,
+    h('div', { class: 'foot' },
+      h('button', { class: 'ghost', onclick: closeModal }, '닫기'),
+      h('button', { class: 'primary', onclick: async () => {
+        try {
+          await saveNow(true);
+          openRequested();
+        } catch { /* 알림은 saveNow가 띄움 */ }
+      } }, '요청 남기기')),
+  );
+}
+
+function openRequested() {
+  openModal(
+    h('h2', {}, '요청을 남겼어요'),
+    h('p', {}, 'Claude Code 창에 아래 문장을 보내 주세요. 렌더가 끝나면 여기에 새 버전 알림이 떠요.'),
+    sayBox(SAY.apply),
+    h('p', { class: 'hint' }, `저장된 파일: ${V().date}/편집/${V().name}.edits.json`),
+    h('div', { class: 'foot' }, h('button', { class: 'ghost', onclick: closeModal }, '닫기')),
+  );
+}
+
+function openPlatformModal() {
+  const have = new Set(S.B.siblings.map((v) => v.platform).filter(Boolean));
+  const ids = Object.keys(S.platforms);
+  let pick = ids.find((p) => !have.has(p)) || ids[0];
+  const phraseEl = h('span', { class: 'grow' });
+  const phrase = () => `${V().date} ${V().name}로 ${S.platforms[pick].label}판 만들어줘`;
+  const copyBtn = h('button', { class: 'ghost small' }, '복사');
+  copyBtn.addEventListener('click', () => copyText(phrase(), copyBtn));
+  const seg = h('div', { class: 'seg' });
+  const draw = () => {
+    phraseEl.textContent = phrase();
+    seg.replaceChildren(...ids.map((p) => h('button', { class: p === pick ? 'on' : '', onclick: () => { pick = p; draw(); } },
+      `${S.platforms[p].label} · ${S.platforms[p].langLabel}${have.has(p) ? ' (있음)' : ''}`)));
+  };
+  draw();
+  openModal(
+    h('h2', {}, '다른 플랫폼판 만들기'),
+    h('p', {}, '플랫폼마다 첫 장면·장면 순서·설명량·마무리가 달라서, 다시 짜는 건 Claude가 해요. 고르고 아래 문장을 Claude에게 보내 주세요.'),
+    seg,
+    h('div', { class: 'say' }, phraseEl, copyBtn),
+    h('p', { class: 'hint' }, '자막 언어·안전 영역·후킹 문구 예시도 그 플랫폼에 맞춰 새로 만들어요.'),
+    h('div', { class: 'foot' }, h('button', { class: 'ghost', onclick: closeModal }, '닫기')),
+  );
+}
+
+// ---------- 재생 루프 · 단축키 ----------
+
+let lastTs = 0;
+function loop(ts) {
+  const dt = lastTs ? Math.min((ts - lastTs) / 1000, 0.25) : 0;
+  lastTs = ts;
+  if (S.B && !$('editor').hidden) {
+    if (S.mode === 'orig' || !S.base) {
+      S.t = vid().currentTime || 0;
+      S.playing = !vid().paused && !vid().ended;
+    } else if (S.playing) {
+      const before = segAt(S.t);
+      S.t += dt;
+      if (S.t >= total()) { S.t = Math.max(0, total() - 0.01); S.playing = false; }
+      const after = segAt(S.t);
+      syncProxy(before !== after);
+    }
+    if (S.playing || S.lastDrawnT !== S.t) {
+      S.lastDrawnT = S.t;
+      renderPlayer();
+      renderTimeline();
+      onTickTabs();
+    }
+  }
+  requestAnimationFrame(loop);
+}
+
+function setMode(mode) {
+  if (!S.base) return;
+  const g = segAt(S.t);
+  const src = srcAt(S.t, g);
+  const clip = g?.clip;
+  setPlaying(false);
+  S.mode = mode;
+  const t = timeOf(clip, src);
+  renderAll();
+  seek(t == null ? 0 : t);
+}
+
+function trackSeek(ev) {
+  const r = ev.currentTarget.getBoundingClientRect();
+  const tot = S.base ? total() : vid().duration || 0;
+  seek(((ev.clientX - r.left) / r.width) * tot);
+}
+
+function bindEditor() {
+  $('back').onclick = () => { setPlaying(false); location.hash = ''; };
+  $('play').onclick = () => setPlaying(!S.playing);
+  $('mode-orig').onclick = () => setMode('orig');
+  $('mode-edit').onclick = () => setMode('edit');
+  $('safe-toggle').onchange = (ev) => { $('safe').hidden = !ev.target.checked; };
+  ['tl-cuts', 'tl-caps', 'tl-memos'].forEach((id) => { $(id).onclick = trackSeek; });
+  $('render-btn').onclick = openRenderModal;
+  $('version').onchange = (ev) => { location.hash = `v=${encodeURIComponent(ev.target.value)}`; };
+  $('plat-btn').onclick = openPlatformModal;
+  $('settings-btn').onclick = () => { $('settings').hidden = !$('settings').hidden; };
+  document.querySelectorAll('input[name=delmode]').forEach((r) => { r.onchange = () => { S.delMode = r.value; S.sel = []; renderTabs(); }; });
+  $('opt-preview').onchange = (ev) => { S.capPreview = ev.target.checked; renderPlayer(); };
+  vid().addEventListener('loadedmetadata', () => { renderPlayer(); renderTimeline(); });
+  document.addEventListener('keydown', onKey);
+  window.addEventListener('beforeunload', (ev) => { if (S.dirty) { saveNow().catch(() => {}); ev.preventDefault(); } });
+}
+
+function onKey(ev) {
+  if ($('editor').hidden) return;
+  if (ev.key === 'Escape') { closeModal(); $('settings').hidden = true; return; }
+  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
+  if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'z' && !typing) { ev.preventDefault(); undo(); return; }
+  if (typing || !$('modal-bg').hidden) return;
+  if (ev.key === ' ') { ev.preventDefault(); setPlaying(!S.playing); }
+  else if (ev.key === 'ArrowLeft') seek(S.t - 1);
+  else if (ev.key === 'ArrowRight') seek(S.t + 1);
+  else if ((ev.key === 'Delete' || ev.key === 'Backspace') && S.sel.length) { ev.preventDefault(); removeSelected(); }
+}
+
+// ---------- 화면 전환 ----------
+
+function renderAll() {
+  renderTopbar();
+  renderPlayer();
+  renderTimeline();
+  renderTabs();
+}
+
+async function showHome() {
+  $('editor').hidden = true;
+  $('home').hidden = false;
+  if (S.B) { vid().pause(); pv().pause(); }
+  try {
+    const data = await api('/api/videos');
+    S.list = data.videos;
+    S.platforms = data.platforms;
+  } catch (err) {
+    $('home-cards').replaceChildren(h('p', { class: 'hint' }, `목록을 읽지 못했어요: ${err.message}`));
+    return;
+  }
+  const byDate = {};
+  for (const v of S.list) (byDate[v.date] ||= []).push(v);
+  const dates = Object.keys(byDate).sort().reverse();
+  if (!dates.length) {
+    $('home-cards').replaceChildren(h('p', {}, '아직 영상이 없어요. 날짜 폴더에 원본을 넣고 Claude에게 "샤오홍슈판 만들어줘"처럼 말해 보세요.'));
+    return;
+  }
+  $('home-cards').replaceChildren(...dates.map((d) => {
+    const list = byDate[d];
+    const latest = list.filter((v) => v.latest || !v.platform);
+    return h('div', {}, h('h3', { class: 'home-group' }, d), h('div', { class: 'cards' }, latest.map((v) => {
+      const p = S.platforms[v.platform];
+      return h('button', { class: 'card', onclick: () => { location.hash = `v=${encodeURIComponent(v.id)}`; } },
+        h('div', { class: 'thumb', style: { background: `linear-gradient(170deg, ${p?.color || '#35546f'}, #15191d)` } }),
+        h('div', {}, h('b', {}, v.platform ? `${p?.label || v.platform} v${v.n}` : v.name),
+          p ? h('span', { class: 'badge plat' }, `${p.langLabel} 자막`) : h('span', { class: 'badge' }, '보기·메모만'),
+          v.memos ? h('span', { class: 'badge warn' }, `메모 ${v.memos}`) : null,
+          v.requested ? h('span', { class: 'badge add' }, '렌더 요청 중') : null,
+          h('div', { class: 'hint' }, '눌러서 열기')));
+    })));
+  }));
+}
+
+async function openVideo(id) {
+  let B;
+  try {
+    B = await api(`/api/project?video=${encodeURIComponent(id)}`);
+  } catch (err) {
+    toast(`열지 못했어요: ${err.message}`);
+    location.hash = '';
+    return;
+  }
+  S.B = B;
+  S.platforms = B.platforms;
+  S.styles = B.styles;
+  S.hooks = B.hooks;
+  S.memos = B.feedback.items || [];
+  S.words = buildWords(B.words);
+  S.undo = [];
+  S.sel = [];
+  S.mode = 'orig';
+  S.t = 0;
+  S.playing = false;
+  S.seenVersions = new Set(B.siblings.map((v) => v.id));
+  if (B.project) {
+    const p = B.project;
+    S.base = { cuts: p.cuts, captions: captionsFromProject(p), style: p.style || 'basic', subsPosition: p.subs?.position || 'bottom', hook: { text: p.hook?.text || '', ko: p.hook?.ko || '', until: p.hook?.until ?? 2 } };
+    S.edits = editsFromSaved(B.edits, S.base);
+    S.src = { clip: clipIds()[0], in: null, out: null, after: S.base.cuts[S.base.cuts.length - 1]?.name };
+  } else {
+    S.base = null;
+    S.edits = null;
+    S.tab = 'memo';
+  }
+  $('saved').textContent = B.edits && !B.edits.request?.done ? '저장됨' : '';
+  pv().removeAttribute('src');
+  pv().dataset.clip = '';
+  vid().src = `/video?path=${encodeURIComponent(id)}`;
+  $('home').hidden = true;
+  $('editor').hidden = false;
+  document.querySelectorAll('#tabs button').forEach((b) => {
+    const needsProject = b.dataset.tab !== 'memo';
+    b.disabled = needsProject && !S.base;
+    b.classList.toggle('on', b.dataset.tab === S.tab);
+  });
+  Object.keys(TABS).forEach((k) => { $(`tab-${k}`).hidden = k !== S.tab; });
+  renderAll();
+  if (B.project?.needsTranslation) toast('아직 번역 전 자막이 있어요. Claude에게 "자막 번역해줘"라고 해 주세요.');
+}
+
+// 새 버전이 생기면 알려 준다(Claude가 렌더를 끝냈을 때).
+async function poll() {
+  if (!S.B || $('editor').hidden) return;
+  try {
+    const data = await api('/api/videos');
+    const fresh = data.videos.filter((v) => v.date === V().date && !S.seenVersions.has(v.id));
+    fresh.forEach((v) => S.seenVersions.add(v.id));
+    const next = fresh.find((v) => v.platform === V().platform && v.n > V().n);
+    if (next) toast(`${versionLabel({ ...next, latest: false })}가 나왔어요`, { label: '열기', fn: () => { location.hash = `v=${encodeURIComponent(next.id)}`; } });
+    const fb = await api(`/api/feedback?video=${encodeURIComponent(V().id)}`);
+    if (JSON.stringify(fb.items) !== JSON.stringify(S.memos)) {
+      S.memos = fb.items;
+      renderTimeline();
+      if (S.tab === 'memo') renderTabs();
+    }
+  } catch { /* 다음에 다시 */ }
+}
+
+function route() {
+  const m = /^#v=(.+)$/.exec(location.hash);
+  if (m) openVideo(decodeURIComponent(m[1]));
+  else showHome();
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  bindEditor();
+  window.addEventListener('hashchange', route);
+  route();
+  setInterval(poll, POLL_MS);
+  requestAnimationFrame(loop);
+});
