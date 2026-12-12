@@ -22,7 +22,7 @@ Claude Code 플러그인: Claude가 세로 영상(릴스·틱톡·샤오홍슈·
 ## 시험
 ```
 cd plugins/reels-studio/studio
-node --test test/
+node --test "test/*.test.cjs"
 node ci/e2e.cjs --out ci-out
 ```
 GitHub Actions가 windows-latest·macos-latest에서 같은 시험을 돌려요(`.github/workflows/test.yml`).

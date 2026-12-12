@@ -35,7 +35,7 @@ jobs:
         run: python -m pip install faster-whisper numpy
 
       - name: 단위 시험
-        run: node --test test/
+        run: node --test "test/*.test.cjs"
 
       - name: 글꼴
         run: node fonts.cjs "${{ runner.temp }}/ws"
