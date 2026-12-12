@@ -10,7 +10,7 @@
 - Windows 10(22H2) 또는 11
 - Claude 데스크톱 앱(Code 탭을 쓸 수 있는 요금제)
 - 인터넷(설치·모델 받기에 1~2GB)
-- **받은 파일** `reels-studio.zip` → 바탕화면에 압축을 풀어 `바탕화면\reels-studio` 폴더가 되게 해 주세요
+- **자동 점검용 파일**: https://github.com/seonah00/reels-studio → 초록 [Code] 버튼 → **Download ZIP** → 바탕화면에서 압축 풀기 → `바탕화면\reels-studio-main` 폴더
 - **휴대폰으로 찍은 세로 영상 1개**(5~10초): 카메라를 보고 "안녕하세요, 음, 오늘은 선크림을 보여 드릴게요"처럼 말해 주세요. "음"은 일부러 넣어요(빼기 시험).
 
 ## 2. 설치 (PowerShell에서 한 줄씩)
@@ -40,7 +40,7 @@ winget install astral-sh.uv
 ## 3. 자동 점검 (프로그램만, 내 영상 없이)
 
 ```powershell
-cd "$env:USERPROFILE\Desktop\reels-studio\plugins\reels-studio\studio"
+cd "$env:USERPROFILE\Desktop\reels-studio-main\plugins\reels-studio\studio"
 ```
 
 | # | 명령 | 통과 기준 | 결과 |
@@ -58,27 +58,13 @@ mkdir "$env:USERPROFILE\Desktop\릴스 시험\0101 선크림"
 
 찍은 영상을 `바탕화면\릴스 시험\0101 선크림\` 안에 복사해요(이름은 그대로 둬도 돼요).
 
-받아쓰기용 Python을 작업 폴더에 만들어요:
-
-```powershell
-cd "$env:USERPROFILE\Desktop\릴스 시험"
-```
-
-```powershell
-uv venv --python 3.12 .venv
-```
-
-```powershell
-uv pip install --python .venv faster-whisper numpy
-```
-
 ### 4-2. 플러그인 설치 (Claude 앱 Code 탭)
 
 | # | 할 일 | 통과 기준 | 결과 |
 |---|---|---|---|
-| 6 | Code 탭에서 `/plugin marketplace add C:\Users\<내 이름>\Desktop\reels-studio` (탐색기 주소창에서 경로를 복사해 붙여도 돼요) | 추가됐다는 안내 | |
+| 6 | Code 탭에서 `/plugin marketplace add seonah00/reels-studio` | 추가됐다는 안내 | |
 | 7 | `/plugin install reels-studio@reels-studio` | 설치됐다는 안내. 필요하면 Claude 앱을 다시 열기 | |
-| 8 | Code 탭에서 폴더 `바탕화면\릴스 시험`을 열고 `/studio-doctor` | 모든 줄이 ✓ (글꼴이 ✗면 Claude가 받아 줘요) | |
+| 8 | Code 탭에서 폴더 `바탕화면\릴스 시험`을 열고 `/studio-setup` | Claude가 받아쓰기 도구·글꼴을 준비하고 마지막에 모든 줄이 ✓ (처음엔 몇 분) | |
 
 ### 4-3. Claude에게 말하며 진행
 
@@ -103,7 +89,7 @@ uv pip install --python .venv faster-whisper numpy
    플러그인 설치에서 막혔다면 PowerShell에서:
 
    ```powershell
-   node "$env:USERPROFILE\Desktop\reels-studio\plugins\reels-studio\studio\doctor.cjs" "$env:USERPROFILE\Desktop\릴스 시험" --report
+   node "$env:USERPROFILE\Desktop\reels-studio-main\plugins\reels-studio\studio\doctor.cjs" "$env:USERPROFILE\Desktop\릴스 시험" --report
    ```
 
 2. 작업 폴더에 `studio-report.txt`가 생겨요. **보내기 전에 한 번 열어 읽어 봐요**(이름·경로·키·메일 주소가 `~`, `<작업 폴더>`, `<사용자>`, `<키>`, `<메일>`로 바뀌어 있어야 해요). 보고서는 어디로도 자동으로 보내지 않아요.
