@@ -1,6 +1,6 @@
 # 편집 스튜디오 사용법 (Mac·Windows 같음)
 
-> 아직 설치 전이면: [Mac 설치](install-mac.md) · [Windows 설치](install-windows.md)
+> 처음이면 따라 하기부터: [Mac](guide-mac.md) · [Windows](guide-windows.md)
 
 ## 흐름 한눈에
 1. **Claude가 1차 편집** — 원본을 넣고 "○○판 만들어줘"

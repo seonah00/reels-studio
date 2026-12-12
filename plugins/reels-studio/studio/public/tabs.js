@@ -64,7 +64,8 @@ function renderCutsTab(el) {
         const t = timeOf(c.clip, c.start + 0.01);
         if (t == null) toast('지금 보기에서는 빠진 컷이에요. 보기를 바꿔 보세요.'); else seek(t);
       } },
-      h('div', { class: 'sw', style: { background: clipColor(c.clip) } }),
+      h('video', { class: 'sw', src: `${proxyUrl(c.clip)}#t=${(c.start + Math.min(c.dur / 2, 1)).toFixed(2)}`, preload: 'metadata', muted: true, playsinline: true,
+        style: { background: clipColor(c.clip), borderLeft: `3px solid ${clipColor(c.clip)}` } }),
       h('div', { class: 'meta' }, h('b', {}, c.name), c.added ? h('span', { class: 'badge add' }, '추가') : null,
         h('small', {}, `원본 ${c.clip} ${c.start.toFixed(1)}~${(c.start + c.dur).toFixed(1)}초 · ${c.dur.toFixed(1)}초${cutWords ? ` · 낱말 빼기 ${cutWords}곳` : ''}`)),
       c.added
@@ -274,6 +275,8 @@ function capTime(c) {
 
 const hookOptions = () => (S.hooks && Array.isArray(S.hooks.suggestions) ? S.hooks.suggestions.filter((o) => o && typeof o.text === 'string') : []);
 
+const sameText = (a, b) => String(a).replace(/\s+/g, ' ').trim() === String(b).replace(/\s+/g, ' ').trim();
+
 function setHook(patch) {
   const cur = E().hook;
   const next = { ...cur, ...patch };
@@ -296,12 +299,13 @@ function openMoreHooks() {
 function hookSection() {
   const hk = E().hook;
   const opts = hookOptions();
-  const input = h('input', { type: 'text', value: hk.text, placeholder: '첫 화면에 크게 보일 문구',
+  // 두 줄까지 쓰는 칸. 줄바꿈(Enter)은 화면에서도 그대로 줄이 나뉜다.
+  const input = h('textarea', { rows: 2, class: 'hook-input', placeholder: '첫 화면에 크게 보일 문구 (Enter로 줄 나누기)',
     onchange: (ev) => {
-      const v = ev.target.value.trim();
-      setHook({ text: v, ko: opts.find((o) => o.text === v)?.ko ?? (P().lang === 'ko' ? v : '') });
-    },
-    onkeydown: (ev) => { if (ev.key === 'Enter') ev.target.blur(); } });
+      const v = ev.target.value.split('\n').map((s) => s.trim()).filter(Boolean).join('\n');
+      if (sameText(v, hk.text)) return;
+      setHook({ text: v, ko: opts.find((o) => o.text === v)?.ko ?? (P().lang === 'ko' ? v.replace(/\n/g, ' ') : '') });
+    } }, hk.text);
   const until = h('select', { onchange: (ev) => setHook({ until: +ev.target.value }) },
     [1, 1.5, 2, 2.5, 3, 4].map((s) => h('option', { value: s, selected: s === hk.until }, `${s}초`)));
   return h('div', { class: 'hook-box' },

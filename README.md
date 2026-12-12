@@ -5,8 +5,8 @@ Claude Code 플러그인이에요. 휴대폰으로 찍은 원본을 넣으면 **
 **Mac과 Windows에서 같은 플러그인을 써요.** 설치 순서만 달라요.
 
 ## 시작하기
-1. 설치: **[Mac](docs/install-mac.md)** · **[Windows](docs/install-windows.md)**
-2. 사용법: **[usage.md](docs/usage.md)**
+1. 따라 하기(설치부터 첫 영상까지): **[Mac](docs/guide-mac.md)** · **[Windows](docs/guide-windows.md)**
+2. 기능 모음: [usage.md](docs/usage.md)
 
 설치가 끝난 뒤 Claude 앱 Code 탭에서:
 
@@ -28,6 +28,9 @@ Claude Code 플러그인이에요. 휴대폰으로 찍은 원본을 넣으면 **
 ## 필요한 것
 - Claude 데스크톱 앱(Code 탭) 또는 Claude Code
 - Node 18+, 자막(libass)이 든 ffmpeg, uv(또는 Python 3.10~3.13) — 설치 안내에 있어요
+
+## 사용 조건
+**수강생 전용이에요.** 강의 수강생이 본인 컴퓨터에서만 쓸 수 있고, 파일이나 설치 주소를 다른 사람에게 주거나 다시 올리면 안 돼요. 만든 영상은 만든 사람 것이라 자유롭게 올려도 돼요. 자세한 조건은 [LICENSE](LICENSE).
 
 ## 글꼴
 자막 글꼴은 Noto Sans KR·SC Bold(SIL Open Font License 1.1)를 `/studio-setup`이 작업 폴더에 받아 써요. 저장소에는 들어 있지 않아요.

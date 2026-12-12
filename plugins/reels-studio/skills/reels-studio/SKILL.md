@@ -35,6 +35,7 @@ description: 세로 영상(인스타 릴스·틱톡·샤오홍슈·더우인)을
 3. project를 읽고 Claude가 다듬는다.
    - 컷: 플랫폼에 맞게 첫 장면·순서를 정한다(빼거나 순서만 바꿈. 원본 초 단위 `start`·`dur`).
    - 자막: `subs.items[].text`를 그 플랫폼 언어로 번역, `ko`에는 한국어 뜻. 끝나면 `needsTranslation: false`.
+   - 받아쓰기는 잘못 들은 말이 섞인다(예: 타겟층→"타겟침", 기획안→"기회관", 발색→"발생"). init 뒤 자막 `text`·`ko`를 읽고 앞뒤 뜻으로 확실한 것만 고친다. 고친 것은 사용자에게 표로 알려 주고, 애매하면 그대로 두고 묻는다. 효능·사실은 바꾸지 않는다.
    - 후킹 문구: `hook {text, ko, until}`를 정하고 다른 안 2~3개를 `편집/<이름>.hooks.json`에 쓴다:
      `{"current": "…", "until": 2, "suggestions": [{"text": "…", "ko": "…", "why": "결과 먼저"}]}`
 4. `node S/render.cjs <작업> "<날짜>/work/xhs_v1.json"` → `편집/xhs_v1.mp4`

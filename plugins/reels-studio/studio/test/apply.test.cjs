@@ -94,3 +94,9 @@ test('ass: a caption waits for the hook when they would sit on the same line', (
   const high = buildAss({ project: BASE, style: { subs: {}, title: { y: 0.36 } }, platform: plat });
   assert.match(high, /Dialogue: 0,0:00:00.20,0:00:01.50,Sub,.*大家好/, 'hook far away → caption unchanged');
 });
+
+test('hook keeps line breaks written by Claude and wraps each line', () => {
+  const { wrapText } = require('../lib/ass.cjs');
+  assert.deepEqual(wrapText('콘텐츠 기획\n4주치를 한 번에', 20), ['콘텐츠 기획', '4주치를 한 번에']);
+  assert.deepEqual(wrapText('아주 긴 첫 줄은 다시 나눠요\n둘째', 8), ['아주 긴 첫', '줄은 다시', '나눠요', '둘째']);
+});

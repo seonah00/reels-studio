@@ -1,0 +1,41 @@
+릴스 편집 스튜디오 (reels-studio) 사용 허락 조건
+Copyright (c) 2026 seonah00. All rights reserved.
+
+이 저장소의 코드·문서·설정(이하 "소프트웨어")의 저작권은 저작권자에게 있습니다.
+공개 저장소에 있다고 해서 누구나 써도 된다는 뜻이 아닙니다.
+
+1. 쓸 수 있는 사람
+   저작권자가 운영하는 강의를 수강 등록한 사람(이하 "수강생")만 쓸 수 있습니다.
+
+2. 할 수 있는 것
+   - 수강생 본인의 컴퓨터에 설치해 쓰기
+   - 소프트웨어로 만든 영상을 개인·상업 목적으로 자유롭게 올리고 쓰기
+     (영상의 권리는 영상을 만든 수강생에게 있습니다)
+   - 본인이 쓰려고 본인 컴퓨터 안에서 고쳐 쓰기
+
+3. 하면 안 되는 것
+   - 소프트웨어(일부를 포함해서, 고친 것도 포함해서)를 다른 사람에게 주기·팔기·올리기
+     (파일 공유, 다른 저장소·카페·블로그·메신저 업로드, 압축 파일 전달 등)
+   - 수강생이 아닌 사람에게 설치해 주거나 설치 방법·주소를 퍼뜨리기
+   - 다른 강의·상품·서비스에 넣거나, 그것을 위해 베끼기
+   - 이 안내와 저작권 표시를 지우기
+
+4. 끝나는 경우
+   위 3을 어기면 쓸 수 있는 권리가 바로 끝나며, 설치한 소프트웨어를 지워야 합니다.
+
+5. 보증 없음
+   소프트웨어는 있는 그대로 제공됩니다. 쓰다가 생긴 손해(영상·파일 손실 포함)에 대해
+   저작권자는 책임지지 않습니다. 원본 영상은 따로 보관해 두세요.
+
+6. 함께 쓰는 다른 프로그램
+   ffmpeg, Node.js, Python, faster-whisper, Noto Sans 글꼴(SIL Open Font License 1.1) 등은
+   이 저장소에 들어 있지 않으며, 각자 받을 때 각 프로그램의 라이선스를 따릅니다.
+
+---
+
+English summary: Proprietary. Use is permitted only to students enrolled in the copyright
+holder's course, on their own computers. Videos made with the software belong to their makers
+and may be used commercially. Redistribution, resale, sharing, publishing modified copies, or
+use in other courses or products is prohibited. Provided "as is", without warranty.
+Third-party tools (ffmpeg, Node.js, Python, faster-whisper, Noto Sans fonts) are not included
+and are governed by their own licenses.

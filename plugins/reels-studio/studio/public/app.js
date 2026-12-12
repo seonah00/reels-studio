@@ -293,7 +293,7 @@ const HOOK_CLEAR = 300;
 function hookClash(pos) {
   const safe = P().safe || { top: 220, bottom: 380 };
   const capY = pos === 'top' ? Math.max(422, safe.top + 40) + LINE_H / 2 : pos === 'middle' ? 960 : 1920 - safe.bottom - 30 - LINE_H / 2;
-  const hookY = 1920 * ((styleById(E().style).title || {}).y || 0.36);
+  const hookY = 1920 * ((styleById(E().style).title || {}).y || 0.2);
   return Math.abs(capY - hookY) < HOOK_CLEAR;
 }
 
@@ -301,7 +301,7 @@ function hookStyle(el, styleId) {
   const st = styleById(styleId).title || {};
   const px = (n) => `${((n || 0) / 1080) * 100}cqw`;
   Object.assign(el.style, {
-    top: `${(st.y || 0.36) * 100}%`, color: st.color || '#fff', fontWeight: st.weight || 900, fontSize: px(st.size || 104),
+    top: `${(st.y || 0.2) * 100}%`, color: st.color || '#fff', fontWeight: st.weight || 900, fontSize: px(st.size || 104),
     WebkitTextStroke: st.stroke?.width ? `${px(st.stroke.width * 2)} ${st.stroke.color}` : '0', paintOrder: 'stroke fill',
     textShadow: st.shadow ? `0 ${px(st.shadow)} ${px(st.shadow * 3)} rgba(0,0,0,.6)` : 'none',
   });
@@ -676,7 +676,8 @@ async function showHome() {
     return h('div', {}, h('h3', { class: 'home-group' }, d), h('div', { class: 'cards' }, latest.map((v) => {
       const p = S.platforms[v.platform];
       return h('button', { class: 'card', onclick: () => { location.hash = `v=${encodeURIComponent(v.id)}`; } },
-        h('div', { class: 'thumb', style: { background: `linear-gradient(170deg, ${p?.color || '#35546f'}, #15191d)` } }),
+        h('video', { class: 'thumb', src: `/video?path=${encodeURIComponent(v.id)}#t=0.5`, preload: 'metadata', muted: true, playsInline: true,
+          style: { background: `linear-gradient(170deg, ${p?.color || '#35546f'}, #15191d)` } }),
         h('div', {}, h('b', {}, v.platform ? `${p?.label || v.platform} v${v.n}` : v.name),
           p ? h('span', { class: 'badge plat' }, `${p.langLabel} 자막`) : h('span', { class: 'badge' }, '보기·메모만'),
           v.memos ? h('span', { class: 'badge warn' }, `메모 ${v.memos}`) : null,

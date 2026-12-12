@@ -28,7 +28,14 @@ function escapeText(s) {
 }
 
 // 줄 나누기: 띄어쓰기가 있으면 낱말 단위, 없으면(중국어) 글자 단위.
+// 사람이 넣은 줄바꿈(\n)은 지키고, 각 줄이 길면 그 안에서 다시 나눈다.
 function wrapText(text, maxChars) {
+  const parts = String(text).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (parts.length > 1) return parts.flatMap((p) => wrapLine(p, maxChars));
+  return wrapLine(String(text), maxChars);
+}
+
+function wrapLine(text, maxChars) {
   const clean = String(text).trim();
   const len = (s) => [...s].length;
   if (len(clean) <= maxChars) return [clean];
@@ -86,7 +93,7 @@ function buildAss({ project, style, platform }) {
   const events = [];
   const hook = project.hook || {};
   const hookOn = !!hook.text && hook.until > 0;
-  const hookY = Math.round(H * ((style.title && style.title.y) || 0.36));
+  const hookY = Math.round(H * ((style.title && style.title.y) || 0.2));
   if (hookOn) {
     const y = hookY;
     const lines = wrapText(hook.text, Math.max(8, Math.round(maxChars * 0.8))).map(escapeText).join('\\N');

@@ -37,6 +37,21 @@ function speechCuts(clip, words, duration) {
 
 const endsSentence = (w) => /[.?!。？！~]$/.test(w);
 
+const SHORT_CAP = 0.7; // 이보다 짧게 스치는 자막은
+const SHORT_JOIN_GAP = 2.5; // 이만큼 안에 오는 다음 자막과 합친다(쉼은 컷에서 빠지므로 화면에선 붙어 보임)
+
+function mergeShort(groups) {
+  const out = [];
+  for (const g of groups) {
+    const last = out[out.length - 1];
+    const fits = last && (last.text + g.text).replace(/\s/g, '').length <= CAP_MAX_CHARS;
+    if (last && fits && last.e - last.s < SHORT_CAP && !endsSentence(last.text) && g.s - last.e < SHORT_JOIN_GAP) {
+      out[out.length - 1] = { ...last, e: g.e, text: `${last.text} ${g.text}` };
+    } else out.push(g);
+  }
+  return out;
+}
+
 // 낱말 → 말자막 덩이(원본 시간)
 function captionGroups(clip, words, startSeq = 0) {
   const out = [];
@@ -56,7 +71,7 @@ function captionGroups(clip, words, startSeq = 0) {
     }
   }
   if (cur) out.push(cur);
-  return out.map((c, i) => {
+  return mergeShort(out).map((c, i) => {
     const text = c.text.replace(/\s+/g, ' ').trim();
     return { id: `s${startSeq + i + 1}`, clip, s: round(c.s), e: round(c.e), text, ko: text, pos: null };
   });
