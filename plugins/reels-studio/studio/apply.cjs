@@ -42,12 +42,13 @@ function applyEdits(base, edits, { wordsOf = () => [], name }) {
   const report = [];
   let cuts = removeCutsByName(base.cuts, edits.removeCuts.map((r) => r.cut));
   if (edits.removeCuts.length) report.push(`컷 ${edits.removeCuts.length}개 뺌`);
-  cuts = removeRanges(cuts, edits.removeWords);
-  if (edits.removeWords.length) report.push(`낱말 ${edits.removeWords.length}개 뺌`);
+  // 넣기를 먼저(넣을 자리 이름이 그대로일 때), 낱말 빼기는 그 다음(넣은 컷 안의 낱말도 빠지게). 스튜디오 화면과 같은 순서.
   const known = new Set(Object.keys(base.sources));
   for (const a of edits.addCuts) if (!known.has(a.clip)) throw new C.StudioError(`넣을 컷의 원본 ${a.clip}을 모르겠어요.`);
-  cuts = insertCuts(cuts, edits.addCuts.map((a) => ({ clip: a.clip, start: a.start, dur: a.dur, after: a.after })));
+  cuts = insertCuts(cuts, edits.addCuts.map((a) => ({ name: a.id, clip: a.clip, start: a.start, dur: a.dur, after: a.after })));
   if (edits.addCuts.length) report.push(`컷 ${edits.addCuts.length}개 넣음`);
+  cuts = removeRanges(cuts, edits.removeWords);
+  if (edits.removeWords.length) report.push(`낱말 ${edits.removeWords.length}개 뺌`);
   if (!cuts.length) throw new C.StudioError('다 빼면 남는 컷이 없어요.');
 
   // 자막: 같은 id는 바꾸고, gone이면 지우고, 새 id(나누기)는 더한다.

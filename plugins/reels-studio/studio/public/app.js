@@ -288,6 +288,15 @@ function capStyle(el, styleId, pos, scale = 1) {
   });
 }
 
+const LINE_H = 120;
+const HOOK_CLEAR = 300;
+function hookClash(pos) {
+  const safe = P().safe || { top: 220, bottom: 380 };
+  const capY = pos === 'top' ? Math.max(422, safe.top + 40) + LINE_H / 2 : pos === 'middle' ? 960 : 1920 - safe.bottom - 30 - LINE_H / 2;
+  const hookY = 1920 * ((styleById(E().style).title || {}).y || 0.36);
+  return Math.abs(capY - hookY) < HOOK_CLEAR;
+}
+
 function hookStyle(el, styleId) {
   const st = styleById(styleId).title || {};
   const px = (n) => `${((n || 0) / 1080) * 100}cqw`;
@@ -339,12 +348,14 @@ function renderPlayer() {
   hookEl.hidden = true;
   if (isEdit && g) {
     const c = S.capPreview ? captionAt(g.clip, srcAt(S.t, g)) : null;
-    if (c) {
+    const hookOn = S.capPreview && E().hook.text && S.t < E().hook.until;
+    // 렌더(ass.cjs)와 같은 규칙: 후킹 문구와 같은 높이의 자막은 후킹이 끝난 뒤에.
+    if (c && !(hookOn && hookClash(c.pos || E().subsPosition))) {
       capEl.textContent = c.text;
       capStyle(capEl, E().style, c.pos || E().subsPosition);
       capEl.hidden = false;
     }
-    if (S.capPreview && E().hook.text && S.t < E().hook.until) {
+    if (hookOn) {
       hookEl.textContent = E().hook.text;
       hookStyle(hookEl, E().style);
       hookEl.hidden = false;

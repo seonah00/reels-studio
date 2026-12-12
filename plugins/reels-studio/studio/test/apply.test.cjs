@@ -85,3 +85,12 @@ test('ass: wrap, colors, hook and caption lines', () => {
   assert.match(ass, /Dialogue: 1,0:00:00.00,0:00:02.00,Hook/);
   assert.match(ass, /\\an2\\pos\(540,1490\)\}大家好/);
 });
+
+test('ass: a caption waits for the hook when they would sit on the same line', () => {
+  const plat = { font: 'Noto Sans SC', maxChars: 14, safe: { top: 220, bottom: 400 } };
+  const low = buildAss({ project: BASE, style: { subs: {}, title: { y: 0.72 } }, platform: plat });
+  assert.doesNotMatch(low, /Sub,.*大家好/, 'caption entirely under the hook is not drawn');
+  assert.match(low, /Dialogue: 0,0:00:02.00,0:00:04.00,Sub,.*今天/, 'next caption starts after the hook');
+  const high = buildAss({ project: BASE, style: { subs: {}, title: { y: 0.36 } }, platform: plat });
+  assert.match(high, /Dialogue: 0,0:00:00.20,0:00:01.50,Sub,.*大家好/, 'hook far away → caption unchanged');
+});

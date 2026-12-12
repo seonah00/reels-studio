@@ -42,9 +42,11 @@ function removeRanges(cuts, ranges) {
   }
   for (const [clip, list] of byClip) byClip.set(clip, mergeIntervals(list));
 
+  // 쪼갠 조각 이름이 다른 기존 컷 이름(예: a1 쪼갠 조각 a1-2 vs 원래 있던 a1-2)과 겹치지 않게.
   const used = new Set();
   const out = [];
   for (const cut of cuts) {
+    const taken = new Set([...used, ...cuts.filter((c) => c !== cut).map((c) => c.name)]);
     const holes = byClip.get(cut.clip) || [];
     let pieces = [{ s: cut.start, e: cut.start + cut.dur }];
     for (const hole of holes) {
@@ -54,7 +56,8 @@ function removeRanges(cuts, ranges) {
       });
     }
     for (const p of pieces.filter((q) => q.e - q.s >= MIN_PIECE)) {
-      const name = uniqueName(cut.name, used);
+      const name = uniqueName(cut.name, taken);
+      taken.add(name);
       used.add(name);
       out.push({ ...cut, name, start: round(p.s), dur: round(p.e - p.s) });
     }
@@ -76,13 +79,13 @@ function insertCuts(cuts, adds) {
     seq += 1;
     const name = uniqueName(add.name || `add-${seq}`, used);
     used.add(name);
-    const cut = { name, clip: add.clip, start: round(add.start), dur: round(add.dur) };
-    const family = (c) => c.name === add.after || c.name.startsWith(`${add.after}-`);
-    let idx = -1;
-    list.forEach((c, i) => { if (add.after && family(c)) idx = i; });
+    const cut = { name, clip: add.clip, start: round(add.start), dur: round(add.dur), addedAfter: add.after };
+    // 이름이 같은 컷 바로 뒤. 같은 컷 뒤에 여러 개면 넣은 순서대로 이어 붙인다.
+    let idx = list.findIndex((c) => c.name === add.after);
+    while (idx >= 0 && list[idx + 1]?.addedAfter === add.after) idx += 1;
     list = idx < 0 ? [...list, cut] : [...list.slice(0, idx + 1), cut, ...list.slice(idx + 1)];
   }
-  return list;
+  return list.map(({ addedAfter, ...c }) => c);
 }
 
 // 원본 구간 (clip, s, e)이 편집본에서 보이는 조각들 [{t0, t1}].

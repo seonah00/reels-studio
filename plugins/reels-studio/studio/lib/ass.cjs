@@ -63,6 +63,15 @@ function posTag(pos, safe) {
   return `{\\an2\\pos(${W / 2},${H - safe.bottom - 30})}`;
 }
 
+// 자막 줄의 대략 가운데 높이(px). 후킹 문구와 겹치는지 볼 때 쓴다.
+const LINE_H = 120;
+const HOOK_CLEAR = 300;
+function capCenterY(pos, safe) {
+  if (pos === 'top') return Math.max(TOP_Y, safe.top + 40) + LINE_H / 2;
+  if (pos === 'middle') return H / 2;
+  return H - safe.bottom - 30 - LINE_H / 2;
+}
+
 function buildAss({ project, style, platform }) {
   const font = platform.font || 'Noto Sans KR';
   const maxChars = platform.maxChars || 14;
@@ -76,18 +85,24 @@ function buildAss({ project, style, platform }) {
   ];
   const events = [];
   const hook = project.hook || {};
-  if (hook.text && hook.until > 0) {
-    const y = Math.round(H * ((style.title && style.title.y) || 0.36));
+  const hookOn = !!hook.text && hook.until > 0;
+  const hookY = Math.round(H * ((style.title && style.title.y) || 0.36));
+  if (hookOn) {
+    const y = hookY;
     const lines = wrapText(hook.text, Math.max(8, Math.round(maxChars * 0.8))).map(escapeText).join('\\N');
     events.push(`Dialogue: 1,${assTime(0)},${assTime(hook.until)},Hook,,0,0,0,,{\\an5\\pos(${W / 2},${y})}${lines}`);
   }
   const defaultPos = project.subs?.position || 'bottom';
   for (const c of placeCaptions(project.cuts, project.subs?.items || [])) {
     if (!c.text) continue;
+    const pos = c.pos || defaultPos;
+    // 후킹 문구와 같은 높이면 자막은 후킹이 끝난 뒤에 나온다(겹쳐 읽히지 않게).
+    const t0 = hookOn && Math.abs(capCenterY(pos, platform.safe) - hookY) < HOOK_CLEAR ? Math.max(c.t0, hook.until) : c.t0;
+    if (c.t1 - t0 < 0.05) continue;
     const lines = wrapText(c.text, maxChars).map(escapeText).join('\\N');
-    events.push(`Dialogue: 0,${assTime(c.t0)},${assTime(c.t1)},Sub,,0,0,0,,${posTag(c.pos || defaultPos, platform.safe)}${lines}`);
+    events.push(`Dialogue: 0,${assTime(t0)},${assTime(c.t1)},Sub,,0,0,0,,${posTag(pos, platform.safe)}${lines}`);
   }
   return `${[...head, ...events].join('\n')}\n`;
 }
 
-module.exports = { buildAss, wrapText, assColor, assTime, escapeText };
+module.exports = { buildAss, capCenterY, HOOK_CLEAR, wrapText, assColor, assTime, escapeText };

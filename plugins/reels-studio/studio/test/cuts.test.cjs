@@ -27,10 +27,20 @@ test('removal on another clip leaves the cut alone', () => {
   assert.deepEqual(out, CUTS);
 });
 
-test('added cut goes after the last piece of a split cut', () => {
-  const split = removeRanges(CUTS, [{ clip: 'a', s: 2.5, e: 3.0 }]);
-  const out = insertCuts(split, [{ clip: 'b', start: 5, dur: 1, after: 'talk' }]);
-  assert.deepEqual(out.map((c) => c.name), ['talk', 'talk-2', 'add-1', 'prod']);
+test('added cut goes right after the named cut, even when later cuts share its prefix', () => {
+  const v3 = [
+    { name: 'a1', clip: 'a', start: 0, dur: 4.46 },
+    { name: 'a1-2', clip: 'a', start: 4.74, dur: 1 },
+    { name: 'a1-2-2', clip: 'a', start: 6.14, dur: 3.13 },
+  ];
+  const out = insertCuts(v3, [{ clip: 'b', start: 0.5, dur: 1.5, after: 'a1' }, { clip: 'a', start: 5.74, dur: 0.4, after: 'a1-2' }]);
+  assert.deepEqual(out.map((c) => c.name), ['a1', 'add-1', 'a1-2', 'add-2', 'a1-2-2']);
+});
+
+test('split never renames an untouched cut whose name looks like a piece', () => {
+  const v3 = [{ name: 'a1', clip: 'a', start: 0, dur: 4 }, { name: 'a1-2', clip: 'a', start: 5, dur: 2 }];
+  const out = removeRanges(v3, [{ clip: 'a', s: 1.5, e: 2 }]);
+  assert.deepEqual(out.map((c) => c.name), ['a1', 'a1-3', 'a1-2']);
 });
 
 test('added cut without a known anchor goes to the end', () => {

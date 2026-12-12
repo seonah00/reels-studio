@@ -119,9 +119,16 @@ function nextAddName() {
 
 function addSelected(after) {
   const words = S.sel.map(wordById).filter(Boolean);
-  const dur = S.B.sources[words[0].clip]?.duration || Infinity;
-  const start = Math.max(0, +(words[0].s - 0.1).toFixed(2));
-  const end = Math.min(dur, +(words[words.length - 1].e + 0.15).toFixed(2));
+  const clip = words[0].clip;
+  const dur = S.B.sources[clip]?.duration || Infinity;
+  const ws = words[0].s;
+  const we = words[words.length - 1].e;
+  // 앞뒤 여유는 이미 쓰인 컷과 겹치지 않는 데까지만(겹치면 그 소리가 두 번 나온다).
+  const used = [...S.base.cuts, ...E().addCuts].filter((c) => c.clip === clip);
+  const lo = Math.max(0, ...used.map((c) => c.start + c.dur).filter((e) => e <= ws + 0.001));
+  const hi = Math.min(dur, ...used.map((c) => c.start).filter((s) => s >= we - 0.001));
+  const start = +Math.max(lo, ws - 0.1).toFixed(2);
+  const end = +Math.min(hi, we + 0.15).toFixed(2);
   commit((e) => { e.addCuts = [...e.addCuts, { name: nextAddName(), clip: words[0].clip, start, dur: +(end - start).toFixed(2), after }]; });
   S.sel = [];
   toast(`컷을 넣었어요 → ${after} 뒤. "고친 대로"로 보면 들어간 모습이 보여요.`);
