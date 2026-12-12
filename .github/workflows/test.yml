@@ -37,11 +37,11 @@ jobs:
       - name: 단위 시험
         run: node --test "test/*.test.cjs"
 
-      - name: 글꼴
-        run: node fonts.cjs "${{ runner.temp }}/ws"
+      - name: 작업 폴더 준비 (/studio-setup, 한글·공백 이름)
+        run: node setup.cjs "${{ runner.temp }}/작업 폴더"
 
       - name: 설치 점검
-        run: node doctor.cjs "${{ runner.temp }}/ws" --ci
+        run: node doctor.cjs "${{ runner.temp }}/작업 폴더" --ci
 
       - name: 처음부터 끝까지 (받아쓰기 포함)
         run: node ci/e2e.cjs --out "${{ runner.temp }}/ci-out" --words

@@ -66,7 +66,7 @@ function run(cmd, args, { cwd, allowFail = false, input } = {}) {
   const res = spawnSync(cmd, args, { cwd, input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   if (res.error) throw new StudioError(`${path.basename(cmd)} 실행 실패: ${res.error.message}`);
   if (res.status !== 0 && !allowFail) {
-    const tail = (res.stderr || '').trim().split(/\r?\n/).slice(-15).join('\n');
+    const tail = ((res.stderr || '').trim() || (res.stdout || '').trim()).split(/\r?\n/).slice(-15).join('\n');
     throw new StudioError(`${path.basename(cmd)}가 오류로 끝났어요 (코드 ${res.status}).\n${tail}`);
   }
   return res;
@@ -232,7 +232,7 @@ function parseVersionName(name) {
 }
 
 module.exports = {
-  IS_WIN, EDIT_DIR, WORK_DIR, PLUGIN_ROOT, StudioError, nfc,
+  IS_WIN, EDIT_DIR, WORK_DIR, PLUGIN_ROOT, StudioError, nfc, whichOnPath,
   findExe, requireExe, requireAssFfmpeg, hasFilter, findPython, run, readJson, readJsonIf, writeJsonAtomic,
   safeJoin, findEntry, dateDirPath, editDirPath, listSourceFiles, clipId, probe,
   loadStyle, listStyles, loadPlatform, listPlatforms, parseVersionName,
