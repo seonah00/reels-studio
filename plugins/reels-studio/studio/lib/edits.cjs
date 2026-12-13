@@ -35,6 +35,10 @@ function list(v, name, fn) {
   });
 }
 const done = (x) => ({ done: x.done === true, ...(typeof x.doneIn === 'string' ? { doneIn: x.doneIn.slice(0, 64) } : {}) });
+const vol = (v, name) => {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1) fail(`${name}는 0~1이어야 해요.`);
+  return Math.round(v * 100) / 100;
+};
 const pos = (v, name) => {
   if (v == null) return null;
   if (!POSITIONS.has(v)) fail(`${name}는 top·middle·bottom 중 하나여야 해요.`);
@@ -83,6 +87,12 @@ function validateEdits(raw) {
       if (!Array.isArray(raw.order) || raw.order.length > MAX_ITEMS) fail('order는 컷 이름 목록이어야 해요.');
       return raw.order.map((x, i) => id(x, `order[${i}]`));
     })(),
+    // 내레이션 줄 옮기기·소리 크기·빼기(id로 찾음). 새 줄은 Claude가 <이름>.narration.json에 넣는다.
+    narration: list(raw.narration, 'narration', (x, n) => ({
+      id: id(x.id, `${n}.id`), clip: id(x.clip, `${n}.clip`), at: num(x.at, `${n}.at`),
+      vol: vol(x.vol, `${n}.vol`), gone: x.gone === true, ...done(x),
+    })),
+    narrationOrig: raw.narrationOrig == null ? null : vol(raw.narrationOrig, 'narrationOrig'),
     subsPosition: pos(raw.subsPosition ?? 'bottom', 'subsPosition'),
     style: raw.style == null ? null : id(raw.style, 'style'),
     // 글자 모양(글꼴·크기·색·외곽선·상자). 스타일 위에 덮어쓴다.

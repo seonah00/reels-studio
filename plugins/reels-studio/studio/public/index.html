@@ -92,6 +92,7 @@
       <div class="timeline" id="timeline">
         <div class="tl-row"><span class="tl-name">컷</span><div class="tl-track" id="tl-cuts"></div></div>
         <div class="tl-row"><span class="tl-name">자막</span><div class="tl-track" id="tl-caps"></div></div>
+        <div class="tl-row narr" id="tl-narr-row" hidden><span class="tl-name">목소리</span><div class="tl-track" id="tl-narr"></div></div>
         <div class="tl-row memo"><span class="tl-name">메모</span><div class="tl-track" id="tl-memos"></div></div>
         <div class="tl-overlay"><div class="tl-playhead" id="playhead"></div></div>
       </div>
@@ -105,6 +106,7 @@
         <button data-tab="words">대본</button>
         <button data-tab="source">원본</button>
         <button data-tab="caps">자막·훅</button>
+        <button data-tab="narr">목소리</button>
         <button data-tab="style">스타일</button>
         <button data-tab="memo">메모</button>
       </nav>
@@ -112,6 +114,7 @@
       <div class="tab-body" id="tab-words" hidden></div>
       <div class="tab-body" id="tab-source" hidden></div>
       <div class="tab-body" id="tab-caps" hidden></div>
+      <div class="tab-body" id="tab-narr" hidden></div>
       <div class="tab-body" id="tab-style" hidden></div>
       <div class="tab-body" id="tab-memo" hidden></div>
     </aside>
@@ -125,6 +128,7 @@
 <script src="cuts.js"></script>
 <script src="look.js"></script>
 <script src="text.js"></script>
+<script src="narration.js"></script>
 <script src="app.js"></script>
 <script src="tabs.js"></script>
 </body>

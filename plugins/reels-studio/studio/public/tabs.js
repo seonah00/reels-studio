@@ -1,7 +1,7 @@
 'use strict';
-// 오른쪽 탭 6개: 컷 · 대본 · 원본 · 자막·훅 · 스타일 · 메모
+// 오른쪽 탭: 컷 · 대본 · 원본 · 자막·훅 · 목소리 · 스타일 · 메모
 
-const TABS = { cuts: renderCutsTab, words: renderWordsTab, source: renderSourceTab, caps: renderCapsTab, style: renderStyleTab, memo: renderMemoTab };
+const TABS = { cuts: renderCutsTab, words: renderWordsTab, source: renderSourceTab, caps: renderCapsTab, narr: renderNarrTab, style: renderStyleTab, memo: renderMemoTab };
 const CLIP_COLORS = ['#35546f', '#6b5236', '#3f5f4b', '#5b3f6b', '#6b3f45', '#3f5d6b'];
 const clipColor = (clip) => CLIP_COLORS[(clip.charCodeAt(0) - 97) % CLIP_COLORS.length];
 
@@ -62,6 +62,10 @@ function onTickTabs() {
   if (S.tab === 'caps' && g) {
     const c = captionAt(g.clip, srcAt(S.t, g));
     document.querySelectorAll('.cap-item').forEach((el) => el.classList.toggle('cur', !!c && el.dataset.id === c.id));
+  }
+  if (S.tab === 'narr' && S.mode === 'edit') {
+    const on = new Set(narrPlaced().filter((n) => n.t0 != null && S.t >= n.t0 && S.t < n.t0 + n.dur).map((n) => n.id));
+    document.querySelectorAll('.narr-item').forEach((el) => el.classList.toggle('cur', on.has(el.dataset.id)));
   }
   if (S.tab === 'memo') { const b = $('memo-at'); if (b) b.textContent = `${fmt(memoTime(), false)}에 메모`; }
 }
@@ -550,6 +554,61 @@ function renderCapsTab(el) {
           }) }, '원래대로') : null));
     }),
   );
+  onTickTabs();
+}
+
+// ---------- 목소리(내레이션) ----------
+
+const pct = (v) => `${Math.round(v * 100)}%`;
+function volSlider(label, value, onDone) {
+  const out = h('b', {}, pct(value));
+  const input = h('input', { type: 'range', min: 0, max: 100, step: 5, value: Math.round(value * 100), 'aria-label': label, disabled: isReadonly(),
+    oninput: (ev) => { out.textContent = `${ev.target.value}%`; },
+    onchange: (ev) => onDone(+ev.target.value / 100) });
+  return [h('span', { class: 'hint' }, label), input, out];
+}
+
+function renderNarrTab(el) {
+  const segs = segments();
+  const placed = new Map(narrPlaced(segs).map((n) => [n.id, n.t0]));
+  const lines = [...E().narr].sort((a, b) => (placed.get(a.id) ?? Infinity) - (placed.get(b.id) ?? Infinity));
+  const head = [
+    h('div', { class: 'tab-head' }, h('h2', {}, '목소리'), h('span', { class: 'grow' }), h('span', { class: 'hint' }, `${E().narr.filter((n) => !n.gone).length}줄`)),
+    h('p', { class: 'hint' }, 'TTS나 따로 녹음한 목소리예요. 줄마다 그 장면에 붙어 있어서, 컷을 빼거나 순서를 바꾸면 같이 움직여요. "고친 대로"에서 재생하면 들려요.'),
+  ];
+  if (!E().narr.length) {
+    el.replaceChildren(...head,
+      h('p', { class: 'hint' }, '아직 목소리가 없어요. 녹음 파일을 날짜 폴더에 넣고 Claude에게 이렇게 말해 보세요.'),
+      sayBox('이 녹음 파일 목소리로 넣어줘'), sayBox('이 대본으로 TTS 만들어서 넣어줘'));
+    return;
+  }
+  el.replaceChildren(...head,
+    h('div', { class: 'narr-orig' }, ...volSlider('원래 영상 소리', E().narrOrig, (v) => commit((e) => { e.narrOrig = v; }))),
+    ...lines.map((n) => {
+      const t0 = placed.get(n.id);
+      const b = narrBase(n.id);
+      const changed = !b || n.gone || b.clip !== n.clip || Math.abs(b.at - n.at) > 0.0005 || b.vol !== n.vol;
+      const silent = !n.gone && t0 == null;
+      const nudge = (d, label) => h('button', { class: 'ghost small', disabled: isReadonly() || n.gone || silent, onclick: () => moveNarrTo(n.id, t0 + d) }, label);
+      return h('div', { class: `narr-item ${changed ? 'changed' : ''} ${n.gone ? 'gone' : ''} ${silent ? 'silent' : ''}`, 'data-id': n.id },
+        h('div', { class: 'row' },
+          h('span', { class: 'time' }, n.gone ? '뺌' : silent ? '빠짐' : fmt(t0)),
+          h('span', { class: 'txt', title: n.text || '' }, n.text || '목소리'),
+          b?.isNew ? h('span', { class: 'badge' }, '새로') : null,
+          h('span', { class: 'hint' }, `${n.dur.toFixed(1)}초`)),
+        silent ? h('p', { class: 'hint' }, '이 줄이 붙어 있던 장면을 빼서 안 들려요. 넣을 자리로 영상을 옮기고 [지금 위치로]를 누르세요.') : null,
+        h('div', { class: 'tools' },
+          h('button', { class: 'ghost small', disabled: n.gone || silent, onclick: () => { seek(t0); setPlaying(true); } }, '▶ 듣기'),
+          nudge(-0.5, '−0.5'), nudge(-0.1, '−0.1'), nudge(0.1, '+0.1'), nudge(0.5, '+0.5'),
+          h('button', { class: 'ghost small', disabled: isReadonly() || n.gone, title: '지금 재생 위치에서 시작', onclick: () => {
+            if (S.mode !== 'edit') { toast('"고친 대로" 보기에서 자리를 골라 주세요.'); return; }
+            moveNarrTo(n.id, S.t);
+          } }, '지금 위치로'),
+          h('span', { class: 'grow' }),
+          ...volSlider('크기', n.vol, (v) => commit((e) => { e.narr.find((x) => x.id === n.id).vol = v; })),
+          h('button', { class: 'ghost small', disabled: isReadonly(), onclick: () => commit((e) => { const x = e.narr.find((y) => y.id === n.id); x.gone = !x.gone; }) }, n.gone ? '되살리기' : '빼기'),
+          changed && b && !n.gone ? h('button', { class: 'ghost small', onclick: () => commit((e) => { Object.assign(e.narr.find((x) => x.id === n.id), { clip: b.clip, at: b.at, vol: b.vol, gone: false }); }) }, '원래대로') : null));
+    }));
   onTickTabs();
 }
 

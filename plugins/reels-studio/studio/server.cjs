@@ -14,6 +14,7 @@ const { locate } = require('./lib/cuts.cjs');
 const { FONT_LIST, validateLook, applyLook } = require('./lib/look.cjs');
 const { hasFont, ensureFonts } = require('./fonts.cjs');
 const { readCustomFonts, addCustomFont } = require('./lib/fontfile.cjs');
+const { readPending } = require('./narrate.cjs');
 const os = require('node:os');
 
 const DEFAULT_PORT = 4190;
@@ -74,6 +75,7 @@ function scanVideos(root) {
         editsPath: path.join(editPath, `${base}.edits.json`),
         feedbackPath: path.join(editPath, `${base}.feedback.json`),
         hooksPath: path.join(editPath, `${base}.hooks.json`),
+        narrationPath: path.join(editPath, `${base}.narration.json`),
         version: C.parseVersionName(C.nfc(base)),
       });
     }
@@ -105,7 +107,7 @@ function latestOf(videos, v) {
 function pendingEditCount(edits) {
   const n = (k) => (Array.isArray(edits[k]) ? edits[k].length : 0);
   const hookChanged = edits.hook && typeof edits.hook.from === 'string' && edits.hook.from !== edits.hook.text;
-  return n('removeWords') + n('removeCuts') + n('addCuts') + n('captions') + n('trimCuts') + (Array.isArray(edits.order) && edits.order.length ? 1 : 0) + (hookChanged ? 1 : 0);
+  return n('removeWords') + n('removeCuts') + n('addCuts') + n('captions') + n('trimCuts') + n('narration') + (Array.isArray(edits.order) && edits.order.length ? 1 : 0) + (hookChanged ? 1 : 0);
 }
 
 function videoSummary(videos, v) {
@@ -118,7 +120,7 @@ function videoSummary(videos, v) {
     latest: latestOf(videos, v),
     memos: (fb.items || []).filter((i) => !i.done).length,
     requested: !!(edits && edits.request && !edits.request.done),
-    editing: edits && !(edits.request && edits.request.done) ? pendingEditCount(edits) : 0,
+    editing: edits?.request?.done ? 0 : (edits ? pendingEditCount(edits) : 0) + readPending(v.narrationPath).items.length,
     mtimeMs: fs.statSync(v.filePath).mtimeMs,
   };
 }
@@ -135,6 +137,7 @@ function projectBundle(root, v) {
     sources: {},
     hooks: readJsonSafe(v.hooksPath, null),
     edits: readJsonSafe(v.editsPath, null),
+    narrationNew: readPending(v.narrationPath),
     feedback: readJsonSafe(v.feedbackPath, { video: v.id, items: [] }),
     styles: C.listStyles(root),
     fonts: fontList(root),
@@ -298,7 +301,7 @@ function sendStatic(req, res, pathname) {
 }
 
 // 컷 계산·글자 모양 코드를 페이지에서도 같이 쓰게 감싸서 보낸다(서버와 같은 규칙).
-const PAGE_LIBS = { '/cuts.js': ['cuts.cjs', 'Cuts'], '/look.js': ['look.cjs', 'Look'], '/text.js': ['text.cjs', 'Text'] };
+const PAGE_LIBS = { '/cuts.js': ['cuts.cjs', 'Cuts'], '/look.js': ['look.cjs', 'Look'], '/text.js': ['text.cjs', 'Text'], '/narration.js': ['narration.cjs', 'Narr'] };
 function sendLib(req, res, pathname) {
   const [file, global] = PAGE_LIBS[pathname];
   const src = fs.readFileSync(path.join(__dirname, 'lib', file), 'utf8');
@@ -345,6 +348,14 @@ function sendFileRange(req, res, filePath, contentType) {
   pipeline(fs.createReadStream(filePath, { start, end }), res, (err) => {
     if (err && err.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('영상 전송 오류:', err.message);
   });
+}
+
+// 내레이션 소리: 이 버전 project나 새로 넣은 목록에 있는 줄의 파일만(work/narration/*.m4a).
+function narrationFile(v, id) {
+  const items = [...(readJsonSafe(v.projectPath, null)?.narration?.items || []), ...readPending(v.narrationPath).items];
+  const it = items.find((x) => x.id === id);
+  if (!it || !/^work\/narration\/[A-Za-z0-9_.-]+\.m4a$/.test(it.file || '')) throw new HttpError(404, '내레이션 소리를 찾지 못했어요.');
+  return path.join(v.datePath, it.file);
 }
 
 function proxyPath(v, clip) {
@@ -462,6 +473,11 @@ async function route(req, res, root, url) {
     const v = findVideo(root, q('video'));
     return sendFileRange(req, res, proxyPath(v, q('clip')), 'video/mp4');
   }
+  if (p === '/narration' && isRead) {
+    const v = findVideo(root, q('video'));
+    return sendFileRange(req, res, narrationFile(v, q('id')), 'audio/mp4');
+  }
+  if (p === '/api/narration' && isRead) return sendData(res, 200, readPending(findVideo(root, q('video')).narrationPath));
   if (p === '/api/edits') {
     const v = findVideo(root, q('video'));
     if (isRead) return sendData(res, 200, { edits: readJsonSafe(v.editsPath, null) });

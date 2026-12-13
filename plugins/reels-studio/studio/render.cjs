@@ -10,6 +10,7 @@ const { buildAss } = require('./lib/ass.cjs');
 const { fontById } = require('./lib/look.cjs');
 const { hasFont, ensureFonts } = require('./fonts.cjs');
 const { readCustomFonts } = require('./lib/fontfile.cjs');
+const { placeNarration } = require('./lib/narration.cjs');
 
 const VIDEO_CHAIN = 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30,format=yuv420p';
 const LOUD = { I: -14, TP: -1, LRA: 11 };
@@ -48,10 +49,16 @@ function validateProject(p) {
   }
 }
 
+// 편집본에서 들리는 내레이션 줄(시작 시간 t0가 있는 것만).
+function narrationLines(project) {
+  return placeNarration(project.cuts, project.narration?.items || []).filter((x) => x.t0 != null && x.vol > 0);
+}
+
 function buildFfmpegArgs({ project, datePath, assName, fontsRel, audioOf, outFile }) {
   const args = ['-hide_banner', '-y'];
   const filters = [];
-  const anyAudio = project.cuts.some((c) => audioOf[c.clip]);
+  const lines = narrationLines(project);
+  const anyAudio = project.cuts.some((c) => audioOf[c.clip]) || lines.length > 0;
   let input = 0;
   const pairs = [];
   for (const c of project.cuts) {
@@ -78,7 +85,22 @@ function buildFfmpegArgs({ project, datePath, assName, fontsRel, audioOf, outFil
   const n = project.cuts.length;
   filters.push(`${pairs.join('')}concat=n=${n}:v=1:a=${anyAudio ? 1 : 0}[vc]${anyAudio ? '[ac]' : ''}`);
   filters.push(`[vc]ass=filename=${assName}:fontsdir=${fontsRel}[vo]`);
-  if (anyAudio) filters.push(`[ac]${LOUDNORM},aresample=48000[ao]`);
+  if (lines.length) {
+    // 원래 소리 크기를 맞추고, 줄마다 제자리(t0)에 늦춰 깐 다음 섞는다. 길이는 영상 길이(첫 입력) 그대로.
+    const orig = project.narration?.orig ?? 1;
+    filters.push(`[ac]volume=${orig}[base]`);
+    const mix = ['[base]'];
+    lines.forEach((ln, i) => {
+      args.push('-ss', String(ln.from), '-t', String(ln.dur), '-i', path.join(datePath, ln.file));
+      const ni = input;
+      input += 1;
+      const ms = Math.round(ln.t0 * 1000);
+      filters.push(`[${ni}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${ln.vol},adelay=${ms}|${ms},asetpts=PTS-STARTPTS[n${i}]`);
+      mix.push(`[n${i}]`);
+    });
+    filters.push(`${mix.join('')}amix=inputs=${mix.length}:duration=first:dropout_transition=0:normalize=0[am]`);
+    filters.push(`[am]${LOUDNORM},aresample=48000[ao]`);
+  } else if (anyAudio) filters.push(`[ac]${LOUDNORM},aresample=48000[ao]`);
   args.push('-filter_complex', filters.join(';'), '-map', '[vo]');
   if (anyAudio) args.push('-map', '[ao]', '-c:a', 'aac', '-b:a', '192k');
   args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-r', '30', '-movflags', '+faststart', outFile);
@@ -108,6 +130,9 @@ function render(root, projectFile, { force = false, log = () => {} } = {}) {
   if (missing.length) throw new C.StudioError(`고른 글꼴이 아직 없어요: ${missing.map((f) => f.family).join(', ')} — node fonts.cjs "<작업 폴더>" 로 받아 주세요.`);
   if (project.needsTranslation) log(`주의: ${project.name}은 아직 번역 전이에요(자막이 한국어로 나와요).`);
 
+  for (const ln of project.narration?.items || []) {
+    if (!/^work\/narration\/[A-Za-z0-9_.-]+\.m4a$/.test(ln.file || '') || !fs.existsSync(path.join(datePath, ln.file))) throw new C.StudioError(`내레이션 소리 파일이 없어요: ${ln.file} — node narrate.cjs로 다시 넣어 주세요.`);
+  }
   const audioOf = {};
   for (const clip of new Set(project.cuts.map((c) => c.clip))) {
     audioOf[clip] = C.probe(path.join(datePath, project.sources[clip])).hasAudio;
@@ -127,7 +152,7 @@ function render(root, projectFile, { force = false, log = () => {} } = {}) {
     const tail = (res.stderr || '').trim().split(/\r?\n/).slice(-12).join('\n');
     throw new C.StudioError(`렌더 실패 (기록: ${path.relative(root, logFile)})\n${tail}`);
   }
-  const lufs = project.cuts.some((c) => audioOf[c.clip]) ? fixLoudness(ffmpeg, tmpOut, work) : null;
+  const lufs = project.cuts.some((c) => audioOf[c.clip]) || narrationLines(project).length ? fixLoudness(ffmpeg, tmpOut, work) : null;
   fs.renameSync(tmpOut, outFile);
   const snapshot = { ...project, rendered: { at: new Date().toISOString(), duration: totalDuration(project.cuts), video: `${project.name}.mp4`, lufs } };
   C.writeJsonAtomic(path.join(editDir, `${project.name}.project.json`), snapshot);
@@ -159,4 +184,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { render, buildFfmpegArgs, validateProject, lookFonts, parseLoudnorm };
+module.exports = { render, narrationLines, buildFfmpegArgs, validateProject, lookFonts, parseLoudnorm };

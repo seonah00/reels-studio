@@ -106,7 +106,7 @@ function captionsFromProject(p) {
 function editsFromSaved(saved, base) {
   const e = {
     removeWords: [], removeCuts: [], addCuts: [], order: null, trims: {}, subsPosition: base.subsPosition, style: base.style, look: clone(base.look),
-    hook: clone(base.hook), captions: clone(base.captions),
+    hook: clone(base.hook), captions: clone(base.captions), narr: clone(base.narr), narrOrig: base.narrOrig,
   };
   if (!saved || saved.request?.done) return e;
   for (const r of saved.removeWords || []) {
@@ -128,6 +128,11 @@ function editsFromSaved(saved, base) {
   if (saved.style) e.style = saved.style;
   if ('look' in saved) e.look = saved.look || null;
   if (saved.hook) e.hook = { text: saved.hook.text, ko: saved.hook.ko || '', until: saved.hook.until };
+  for (const x of saved.narration || []) {
+    const n = e.narr.find((y) => y.id === x.id);
+    if (n) Object.assign(n, { clip: x.clip, at: x.at, vol: x.vol, gone: !!x.gone });
+  }
+  if (typeof saved.narrationOrig === 'number') e.narrOrig = saved.narrationOrig;
   return e;
 }
 
@@ -253,7 +258,62 @@ function changeCount() {
   if (!S.base) return 0;
   const e = E();
   return e.removeWords.length + e.removeCuts.length + e.addCuts.length + changedCaptions().length + (orderChanged() ? 1 : 0)
+    + changedNarr().length + S.base.narr.filter((n) => n.isNew).length + (e.narrOrig !== S.base.narrOrigRendered ? 1 : 0)
     + Object.keys(e.trims || {}).length + (hookChanged() ? 1 : 0) + (e.style !== S.base.style ? 1 : 0) + (e.subsPosition !== S.base.subsPosition ? 1 : 0) + (lookChanged() ? 1 : 0);
+}
+
+// ---------- 내레이션(목소리) ----------
+// 원본 자리(clip, at)에 붙어 있어서 컷을 고치면 따라 움직인다. 계산은 렌더와 같은 Narr(lib/narration.cjs).
+
+const narrBase = (id) => S.base.narr.find((x) => x.id === id);
+function changedNarr() {
+  return E().narr.filter((n) => {
+    const b = narrBase(n.id);
+    return !b || n.gone || b.clip !== n.clip || Math.abs(b.at - n.at) > 0.0005 || b.vol !== n.vol;
+  });
+}
+const segCuts = (segs = segments()) => segs.map((g) => ({ clip: g.clip, start: g.s0, dur: g.s1 - g.s0 }));
+function narrPlaced(segs = segments(), list = E().narr.filter((n) => !n.gone)) {
+  return Narr.placeNarration(segCuts(segs), list);
+}
+const narrPool = () => (S.narrPool ||= {});
+function narrEl(id) {
+  let el = narrPool()[id];
+  if (!el) {
+    el = new Audio();
+    el.preload = 'auto';
+    el.src = `/narration?video=${encodeURIComponent(V().id)}&id=${encodeURIComponent(id)}`;
+    narrPool()[id] = el;
+  }
+  return el;
+}
+function resetNarr() {
+  Object.values(narrPool()).forEach((x) => { x.pause(); x.removeAttribute('src'); x.load(); });
+  S.narrPool = {};
+}
+// 고친 대로 보기에서 재생 중일 때만, 지금 시간에 걸린 줄을 그 자리에서 튼다.
+function syncNarr() {
+  const live = new Set();
+  if (S.base && S.mode === 'edit' && S.playing) {
+    narrPlaced().forEach((n) => {
+      const rel = S.t - n.t0;
+      if (n.t0 == null || rel < 0 || rel >= n.dur) return;
+      live.add(n.id);
+      const el = narrEl(n.id);
+      el.volume = n.vol;
+      const want = n.from + rel;
+      if (!el.seeking && Math.abs(el.currentTime - want) > 0.25) el.currentTime = want;
+      if (el.paused) el.play().catch(() => {});
+    });
+  }
+  Object.entries(narrPool()).forEach(([id, el]) => { if (!live.has(id) && !el.paused) el.pause(); });
+}
+// 줄을 편집본 t초로 옮긴다(원본 자리로 바꿔 저장).
+function moveNarrTo(id, t) {
+  const segs = segments();
+  const loc = Narr.sourceAt(segCuts(segs), Math.max(0, Math.min(t, total(segs) - 0.05)));
+  if (!loc) return;
+  commit((e) => { Object.assign(e.narr.find((x) => x.id === id), loc); });
 }
 
 // ---------- 저장 ----------
@@ -270,6 +330,8 @@ function editsJson(withRequest = false) {
       id: c.id, clip: c.clip, s: c.s, e: c.e, from: S.base.captions.find((x) => x.id === c.id)?.text ?? null,
       text: c.gone ? null : c.text, ko: c.ko || '', pos: c.pos ?? null, gone: !!c.gone, done: false,
     })),
+    narration: changedNarr().map((n) => ({ id: n.id, clip: n.clip, at: n.at, vol: n.vol, gone: !!n.gone, done: false })),
+    narrationOrig: e.narrOrig !== S.base.narrOrig ? e.narrOrig : null,
     subsPosition: e.subsPosition,
     style: e.style,
     look: e.look || null,
@@ -448,6 +510,7 @@ function syncProxy(force = false) {
   if (S.pvCur !== el) { showPv(el); force = true; }
   if (force || (!el.seeking && Math.abs(el.currentTime - want) > 0.3)) el.currentTime = want;
   el.muted = false;
+  el.volume = E().narrOrig;
   if (S.playing && el.paused) el.play().catch(() => {});
   if (!S.playing && !el.paused) el.pause();
   // 다음 컷이 다른 원본이면 1초 전에 그 시작 자리로 미리 옮겨 둔다.
@@ -650,6 +713,7 @@ function renderTimeline() {
     const tot = vid().duration || 1;
     $('tl-cuts').replaceChildren();
     $('tl-caps').replaceChildren();
+    $('tl-narr-row').hidden = true;
     $('tl-memos').replaceChildren(...S.memos.map((m) => h('div', { class: `tl-memo ${m.done ? 'done' : ''}`, title: m.text, style: { left: `${(m.time / tot) * 100}%` } }, '●')));
     $('playhead').style.left = `${(S.t / tot) * 100}%`;
     return;
@@ -674,6 +738,11 @@ function renderTimeline() {
   }));
   if (E().hook.text) caps.unshift(block('hook', `훅: ${Look.stripMarks(E().hook.text)}`, 0, Math.min(E().hook.until, tot), tot));
   $('tl-caps').replaceChildren(...caps);
+  // 목소리: 고친 대로 보기에서는 지금 고친 대로, 원래대로 보기에서는 이 영상에 들어간 줄만.
+  const narrList = S.mode === 'edit' ? E().narr.filter((n) => !n.gone) : S.base.narr.filter((n) => !n.isNew);
+  $('tl-narr-row').hidden = !E().narr.length;
+  $('tl-narr').replaceChildren(...narrPlaced(segs, narrList).filter((n) => n.t0 != null).map((n) =>
+    block(`narr ${n.isNew ? 'new' : ''}`, n.text || '목소리', n.t0, Math.min(n.t0 + n.dur, tot), tot, `${n.text || '목소리'} · ${n.dur.toFixed(1)}초`)));
   // 메모 시간은 렌더된 영상(원래대로) 기준이라 원래대로 보기에서만 점을 찍는다.
   $('tl-memos').replaceChildren(...(S.mode === 'orig' ? S.memos : []).filter((m) => m.time <= tot).map((m) =>
     h('div', { class: `tl-memo ${m.done ? 'done' : ''}`, title: m.text, style: { left: `${(m.time / tot) * 100}%` } }, '●')));
@@ -783,6 +852,9 @@ function summaryList() {
     Object.keys(e.trims || {}).length && `컷 길이 바꿈 ${Object.keys(e.trims).join(', ')}`,
     orderChanged() && `컷 순서: ${cutsWithAdded().filter((c) => !e.removeCuts.includes(c.name)).map((c) => c.name).join(' → ')}`,
     changedCaptions().length && `자막 고침 ${changedCaptions().length}곳`,
+    S.base.narr.some((n) => n.isNew) && `목소리 새로 넣음 ${S.base.narr.filter((n) => n.isNew && !e.narr.find((x) => x.id === n.id)?.gone).length}줄`,
+    changedNarr().filter((n) => !narrBase(n.id)?.isNew || n.gone).length && `목소리 옮김·크기·빼기 ${changedNarr().length}곳`,
+    e.narrOrig !== S.base.narrOrigRendered && `원래 소리 크기 ${Math.round(e.narrOrig * 100)}%`,
     e.subsPosition !== S.base.subsPosition && `자막 기본 위치: ${{ top: '위', middle: '가운데', bottom: '아래' }[e.subsPosition]}`,
     hookChanged() && `후킹 문구: "${e.hook.text}" (${e.hook.until}초)`,
     e.style !== S.base.style && `스타일: ${styleById(e.style).name}`,
@@ -867,6 +939,7 @@ function loop(ts) {
       const after = segAt(S.t, segs);
       syncProxy(!g || !after || after.t0 !== g.t0);
     }
+    syncNarr();
     if (S.playing || S.lastDrawnT !== S.t) {
       S.lastDrawnT = S.t;
       renderPlayer();
@@ -1101,6 +1174,15 @@ function openHelp() {
   );
 }
 
+// 이 버전에 들어간 목소리 + Claude가 새로 넣은 목소리(아직 렌더 전, isNew).
+function narrFromBundle(p, fresh) {
+  const had = (p.narration?.items || []).map((x) => ({ ...x, isNew: false }));
+  const known = new Set(had.map((x) => x.id));
+  const added = (fresh?.items || []).filter((x) => !known.has(x.id)).map((x) => ({ ...x, isNew: true }));
+  const rendered = p.narration?.orig ?? 1;
+  return { narr: [...had, ...added], narrOrigRendered: rendered, narrOrig: fresh?.orig ?? rendered };
+}
+
 async function openVideo(id) {
   let B;
   try {
@@ -1127,7 +1209,7 @@ async function openVideo(id) {
   S.seenVersions = new Set(B.siblings.map((v) => v.id));
   if (B.project) {
     const p = B.project;
-    S.base = { cuts: p.cuts, captions: captionsFromProject(p), style: p.style || 'basic', subsPosition: p.subs?.position || 'bottom', hook: { text: p.hook?.text || '', ko: p.hook?.ko || '', until: p.hook?.until ?? 2 }, look: p.look || null };
+    S.base = { cuts: p.cuts, captions: captionsFromProject(p), style: p.style || 'basic', subsPosition: p.subs?.position || 'bottom', hook: { text: p.hook?.text || '', ko: p.hook?.ko || '', until: p.hook?.until ?? 2 }, look: p.look || null, ...narrFromBundle(p, B.narrationNew) };
     S.edits = editsFromSaved(B.edits, S.base);
     S.src = { clip: clipIds()[0], in: null, out: null, after: S.base.cuts[S.base.cuts.length - 1]?.name };
   } else {
@@ -1137,6 +1219,8 @@ async function openVideo(id) {
   }
   $('saved').textContent = B.edits && !B.edits.request?.done ? '저장됨' : '';
   resetPool();
+  resetNarr();
+  if (S.base) S.base.narr.forEach((n) => narrEl(n.id));
   vid().src = `/video?path=${encodeURIComponent(id)}`;
   // 이 영상에 쓰인 원본의 미리보기를 미리 불러 둔다(첫 재생부터 끊기지 않게).
   if (S.base) [...new Set(S.base.cuts.map((c) => c.clip))].forEach((clip) => { if (B.sources?.[clip]?.proxy) pvFor(clip); });
@@ -1177,6 +1261,7 @@ async function poll() {
       renderTopbar();
       toast(`${versionLabel({ ...next, latest: false })}가 나왔어요`);
     }
+    if (S.base && !isReadonly()) await pollNarration();
     const fb = await api(`/api/feedback?video=${encodeURIComponent(V().id)}`);
     if (JSON.stringify(fb.items) !== JSON.stringify(S.memos)) {
       S.memos = fb.items;
@@ -1184,6 +1269,24 @@ async function poll() {
       if (S.tab === 'memo') renderTabs();
     }
   } catch { /* 다음에 다시 */ }
+}
+
+// Claude가 목소리를 넣으면(narrate.cjs) 열린 화면에 바로 더한다.
+async function pollNarration() {
+  const nn = await api(`/api/narration?video=${encodeURIComponent(V().id)}`);
+  const known = new Set(S.base.narr.map((x) => x.id));
+  const fresh = (nn.items || []).filter((x) => !known.has(x.id));
+  const orig = nn.orig ?? S.base.narrOrigRendered;
+  if (!fresh.length && orig === S.base.narrOrig) return;
+  fresh.forEach((x) => {
+    S.base.narr.push({ ...x, isNew: true });
+    E().narr.push({ ...x, isNew: true });
+    narrEl(x.id);
+  });
+  if (E().narrOrig === S.base.narrOrig) E().narrOrig = orig;
+  S.base.narrOrig = orig;
+  renderAll();
+  if (fresh.length) toast(`목소리 ${fresh.length}줄이 들어왔어요. "고친 대로"에서 재생해 보세요.`);
 }
 
 function route() {

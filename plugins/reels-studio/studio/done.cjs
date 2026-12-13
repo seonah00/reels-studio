@@ -5,10 +5,11 @@
 const path = require('node:path');
 const C = require('./lib/common.cjs');
 
-const LISTS = ['removeWords', 'removeCuts', 'addCuts', 'captions'];
+const LISTS = ['removeWords', 'removeCuts', 'addCuts', 'captions', 'trimCuts', 'narration'];
 
 function markEdits(file, doneIn) {
-  const edits = C.readJson(file);
+  // 목소리만 넣고 스튜디오에서 고친 게 없으면 edits 파일이 없다 → 반영됨 표시만 남긴다.
+  const edits = C.readJsonIf(file, {});
   const next = { ...edits };
   for (const k of LISTS) next[k] = (edits[k] || []).map((x) => ({ ...x, done: true, doneIn }));
   if (edits.hook) next.hook = { ...edits.hook, done: true, doneIn };

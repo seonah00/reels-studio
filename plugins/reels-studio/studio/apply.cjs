@@ -8,6 +8,8 @@ const C = require('./lib/common.cjs');
 const { validateEdits } = require('./lib/edits.cjs');
 const { removeRanges, removeCutsByName, insertCuts, placeCaptions, applyOrder } = require('./lib/cuts.cjs');
 const { captionGroups } = require('./init.cjs');
+const { placeNarration } = require('./lib/narration.cjs');
+const { readPending, narrationPath } = require('./narrate.cjs');
 
 // 그 플랫폼의 다음 버전 번호(work·편집 둘 다 보고 가장 큰 것 + 1)
 function nextVersionName(datePath, platform) {
@@ -38,7 +40,27 @@ function captionsForAdded(adds, items, wordsOf, lang) {
   return out;
 }
 
-function applyEdits(base, edits, { wordsOf = () => [], name }) {
+// 내레이션: 이 버전에 있던 줄 + Claude가 새로 넣은 줄(pending) → 스튜디오에서 옮기거나 뺀 것 반영.
+function mergeNarration(base, edits, pending, cuts, report) {
+  const had = base.narration?.items || [];
+  const known = new Set(had.map((x) => x.id));
+  const fresh = (pending?.items || []).filter((x) => !known.has(x.id));
+  const changes = new Map(edits.narration.map((x) => [x.id, x]));
+  let items = [...had, ...fresh].map((x) => (changes.has(x.id) ? { ...x, clip: changes.get(x.id).clip, at: changes.get(x.id).at, vol: changes.get(x.id).vol, gone: changes.get(x.id).gone } : x));
+  const gone = items.filter((x) => x.gone).length;
+  items = items.filter((x) => !x.gone).map(({ gone: _g, ...x }) => x);
+  const orig = edits.narrationOrig ?? pending?.orig ?? base.narration?.orig ?? 1;
+  if (fresh.length) report.push(`내레이션 ${fresh.length}줄 넣음`);
+  const moved = edits.narration.filter((x) => !x.gone && (known.has(x.id) || fresh.some((f) => f.id === x.id))).length;
+  if (moved) report.push(`내레이션 ${moved}줄 옮김·소리 크기 바꿈`);
+  if (gone) report.push(`내레이션 ${gone}줄 뺌`);
+  if (orig !== (base.narration?.orig ?? 1) && items.length) report.push(`원래 소리 크기 ${Math.round(orig * 100)}%`);
+  const silent = placeNarration(cuts, items).filter((x) => x.t0 == null).length;
+  if (silent) report.push(`컷을 빼서 안 들리게 된 내레이션 ${silent}줄`);
+  return items.length ? { orig, items } : null;
+}
+
+function applyEdits(base, edits, { wordsOf = () => [], name, pending = null }) {
   const report = [];
   // 길이를 먼저 바꾸고(이름은 그대로) 그다음 빼기·넣기·순서.
   const trims = new Map(edits.trimCuts.map((t) => [t.cut, t]));
@@ -96,9 +118,12 @@ function applyEdits(base, edits, { wordsOf = () => [], name }) {
   const position = edits.subsPosition || base.subs?.position || 'bottom';
   if (position !== (base.subs?.position || 'bottom')) report.push(`자막 기본 위치 ${position}`);
 
+  const narration = mergeNarration(base, edits, pending, cuts, report);
+
   const { rendered, ...rest } = base;
   const project = {
     ...rest,
+    narration,
     name,
     style,
     look,
@@ -120,12 +145,14 @@ function apply(root, editsFile) {
   if (!ver) throw new C.StudioError(`edits 파일 이름이 달라요: ${path.basename(editsAbs)} (예: xhs_v1.edits.json)`);
   const editDir = path.dirname(editsAbs);
   const base = C.readJson(path.join(editDir, `${baseName}.project.json`));
-  const edits = validateEdits(C.readJson(editsAbs));
+  // 스튜디오에서 고친 게 없어도(내레이션만 넣었을 때) 반영할 수 있게, edits 파일이 없으면 빈 것으로.
+  const edits = validateEdits(C.readJsonIf(editsAbs, {}));
   const datePath = C.dateDirPath(root, base.date);
   const name = nextVersionName(datePath, ver.platform);
   const wordsDir = path.join(datePath, C.WORK_DIR, 'words');
   const wordsOf = (clip) => C.readJsonIf(path.join(wordsDir, `${clip}.json`), []);
-  const { project, report, hidden } = applyEdits(base, edits, { wordsOf, name });
+  const pending = readPending(narrationPath(editDir, baseName));
+  const { project, report, hidden } = applyEdits(base, edits, { wordsOf, name, pending });
   const out = path.join(datePath, C.WORK_DIR, `${name}.json`);
   C.writeJsonAtomic(out, project);
   return { project: out, name, report, hidden, needsTranslation: project.needsTranslation };

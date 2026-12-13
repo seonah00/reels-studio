@@ -13,6 +13,7 @@ const { init } = require('../init.cjs');
 const { render } = require('../render.cjs');
 const { apply } = require('../apply.cjs');
 const { markEdits } = require('../done.cjs');
+const { narrate } = require('../narrate.cjs');
 const { ensureFonts } = require('../fonts.cjs');
 const { createStudioServer } = require('../server.cjs');
 
@@ -138,7 +139,23 @@ async function main() {
   log('같은 이름 덮어쓰기 막기');
   assert.throws(() => render(ROOT, ap.project), /이미 있어요|덮어/);
 
-  const summary = { ok: true, os: process.platform, seconds: Math.round((Date.now() - t0) / 1000), v1: v1.duration, v2: v2.duration, report: ap.report };
+  log('목소리 넣기 → v3 (스튜디오에서 고친 것 없이)');
+  const voice = path.join(OUT, 'voice.wav');
+  C.run(C.requireExe('ffmpeg'), ['-hide_banner', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.8', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono', '-f', 'lavfi', '-i', 'sine=frequency=660:duration=0.8',
+    '-filter_complex', '[1:a]atrim=duration=0.7[gap];[0:a][gap][2:a]concat=n=3:v=0:a=1', voice]);
+  const v2Rel = path.relative(ROOT, r2.video);
+  const nr = narrate(ROOT, v2Rel, { lines: [{ file: voice, at: 0.2, split: true, text: '시험 목소리' }], orig: 0.3 });
+  assert.equal(nr.added.length, 2, '쉬는 곳에서 두 줄로 나뉨');
+  const v2Edits = path.join(path.dirname(r2.video), 'xhs_v2.edits.json');
+  const ap3 = apply(ROOT, v2Edits);
+  assert.ok(ap3.report.includes('내레이션 2줄 넣음'), ap3.report.join(' / '));
+  const r3 = render(ROOT, ap3.project, { log });
+  checkVideo(r3.video, { minDur: 1 });
+  assert.ok(Math.abs(r3.lufs - -14) < 1, `v3 소리 크기 ${r3.lufs}`);
+  assert.equal(C.readJson(path.join(path.dirname(r3.video), 'xhs_v3.project.json')).narration.items.length, 2);
+  markEdits(v2Edits, 'xhs_v3.mp4');
+
+  const summary = { ok: true, os: process.platform, seconds: Math.round((Date.now() - t0) / 1000), v1: v1.duration, v2: v2.duration, v3lufs: r3.lufs, report: ap.report, report3: ap3.report };
   C.writeJsonAtomic(path.join(OUT, 'summary.json'), summary);
   console.log(JSON.stringify(summary, null, 1));
 }
