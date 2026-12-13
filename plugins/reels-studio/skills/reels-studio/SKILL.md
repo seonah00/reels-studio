@@ -48,7 +48,8 @@ description: 세로 영상(인스타 릴스·틱톡·샤오홍슈·더우인)을
 ## 3. 스튜디오 반영 ("스튜디오 반영해줘", `/studio-apply`)
 1. `편집/*.edits.json` 중 `request.done: false`인 파일을 찾는다(여러 개면 어느 영상인지 묻는다).
 2. 같은 영상의 `.feedback.json`에서 `done: false` 메모를 읽는다. 메모 시간(`time`)은 그 영상 기준 초.
-3. `node S/apply.cjs <작업> "<날짜>/편집/xhs_v2.edits.json"` → `work/xhs_v3.json`과 바뀐 점 목록.
+   `cut`이 있으면 그 컷 이름(스튜디오 컷 줄에서 쓴 메모거나 시간으로 찾은 컷)이다. 컷을 빼거나 순서를 바꾼 뒤에도 **시간이 아니라 컷 이름으로** project의 그 컷을 찾아 고친다. 그 컷이 빠졌으면 고치지 말고 사용자에게 말한다.
+3. `node S/apply.cjs <작업> "<날짜>/편집/xhs_v2.edits.json"` → `work/xhs_v3.json`과 바뀐 점 목록. edits의 `order`(컷 이름 목록, 넣은 컷 포함)가 있으면 apply가 그 순서로 컷을 놓는다(목록에 없는 컷은 원래 앞 컷 뒤에). 자막은 컷을 따라간다.
 4. 결과에 `needsTranslation: true`면 새로 들어간 자막(`needsTranslation` 표시)을 번역한다.
    메모 중 project로 고칠 수 있는 것(자막 문구·위치, 컷 길이 등)은 project를 직접 고쳐 반영한다. 뜻이 애매하면 묻는다.
 5. `node S/render.cjs <작업> "<날짜>/work/xhs_v3.json"`

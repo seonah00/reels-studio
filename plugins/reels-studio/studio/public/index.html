@@ -10,24 +10,44 @@
 
 <!-- ① 시작 화면 -->
 <section id="home" class="home">
-  <h1>릴스 편집 스튜디오</h1>
-  <p class="hint">고칠 영상을 고르세요. 영상은 작업 폴더의 <code>날짜/편집/</code>에서 찾아요. 새 영상은 Claude에게 "샤오홍슈판 만들어줘"처럼 말하면 생겨요.</p>
-  <div id="home-cards"></div>
+  <aside class="home-nav">
+    <div class="brand"><b>릴스 편집</b><i>스튜디오</i></div>
+    <nav class="nav-list" id="home-filter" aria-label="플랫폼"></nav>
+    <nav class="nav-list">
+      <button class="nav-item" id="nav-style">내 스타일 만들기</button>
+      <button class="nav-item" id="nav-help">사용법</button>
+    </nav>
+    <span class="grow"></span>
+    <button class="dark wide" id="nav-new">+ 새 영상</button>
+  </aside>
+  <main class="home-main">
+    <h1 class="serif">어서 오세요</h1>
+    <p class="hint">원본을 날짜 폴더에 넣고 Claude에게 부탁하면 1차 편집이 와요. 여기서 고치고, 다시 렌더를 요청해요.</p>
+    <div class="pills">
+      <button class="dark" id="pill-new">+ 새 영상</button>
+      <button class="pill" id="pill-apply">고친 것 반영하기</button>
+      <button class="pill" id="pill-style">내 스타일 만들기</button>
+    </div>
+    <h2 class="serif sect" id="home-title">최근 영상</h2>
+    <div id="home-cards" class="cards"></div>
+  </main>
 </section>
 
 <!-- ② 편집 화면 -->
 <section id="editor" class="editor" hidden>
   <header class="topbar">
-    <button class="ghost" id="back" title="영상 목록">← 목록</button>
-    <strong id="video-title"></strong>
+    <button class="ghost" id="back" title="영상 목록">← 홈</button>
+    <strong id="video-title" class="serif"></strong>
     <select id="version" aria-label="플랫폼·버전"></select>
     <span class="plat-badge" id="plat-badge"></span>
     <span class="readonly-tag" id="readonly-tag" hidden>이전 버전 · 읽기만</span>
     <span class="grow"></span>
     <span class="saved" id="saved"></span>
+    <button class="ghost icon" id="undo-btn" title="되돌리기 (⌘/Ctrl+Z)">↶</button>
+    <button class="ghost icon" id="redo-btn" title="다시 하기 (⌘/Ctrl+Shift+Z)">↷</button>
     <span class="changes" id="changes">고친 곳 0개</span>
     <button class="ghost" id="plat-btn">다른 플랫폼판 만들기</button>
-    <button class="primary" id="render-btn">다시 렌더</button>
+    <button class="dark" id="render-btn">다시 렌더</button>
     <button class="ghost icon" id="settings-btn" title="설정">⚙</button>
   </header>
   <div class="settings" id="settings" hidden>
@@ -39,6 +59,7 @@
   <div class="toast" id="toast" hidden></div>
 
   <main class="workspace">
+    <aside class="cutstrip" id="cutstrip" aria-label="컷"></aside>
     <section class="stage">
       <div class="player-wrap">
         <div class="player" id="player">
@@ -70,7 +91,7 @@
         <div class="tl-row memo"><span class="tl-name">메모</span><div class="tl-track" id="tl-memos"></div></div>
         <div class="tl-overlay"><div class="tl-playhead" id="playhead"></div></div>
       </div>
-      <p class="hint keys">Space 재생·멈춤 · ← → 1초 · Delete 고른 낱말 빼기 · ⌘/Ctrl+Z 되돌리기</p>
+      <p class="hint keys">Space 재생·멈춤 · ← → 1초 · Delete 고른 낱말 빼기 · ⌘/Ctrl+Z 되돌리기 · ⌘/Ctrl+Shift+Z 다시 하기</p>
     </section>
 
     <aside class="side">

@@ -49,7 +49,7 @@ async function api(path, body) {
 const S = {
   list: [], platforms: {}, B: null, words: {}, wordIndex: new Map(),
   base: null, edits: null, memos: [], styles: [], hooks: null,
-  mode: 'orig', t: 0, playing: false, undo: [], sel: [], tab: 'cuts',
+  mode: 'orig', t: 0, playing: false, undo: [], redo: [], sel: [], tab: 'cuts', filter: 'all',
   delMode: 'dbl', capPreview: true, addSeq: 0, seenVersions: new Set(),
   src: { clip: null, in: null, out: null, after: null },
   saving: false, dirty: false,
@@ -88,7 +88,7 @@ function captionsFromProject(p) {
 // 저장된 edits.json을 화면 상태로(아직 반영 안 된 것만).
 function editsFromSaved(saved, base) {
   const e = {
-    removeWords: [], removeCuts: [], addCuts: [], subsPosition: base.subsPosition, style: base.style,
+    removeWords: [], removeCuts: [], addCuts: [], order: null, subsPosition: base.subsPosition, style: base.style,
     hook: clone(base.hook), captions: clone(base.captions),
   };
   if (!saved || saved.request?.done) return e;
@@ -105,6 +105,7 @@ function editsFromSaved(saved, base) {
     if (idx >= 0) e.captions[idx] = item;
     else e.captions.push(item);
   }
+  if (Array.isArray(saved.order) && saved.order.length) e.order = saved.order;
   if (saved.subsPosition) e.subsPosition = saved.subsPosition;
   if (saved.style) e.style = saved.style;
   if (saved.hook) e.hook = { text: saved.hook.text, ko: saved.hook.ko || '', until: saved.hook.until };
@@ -113,7 +114,27 @@ function editsFromSaved(saved, base) {
 
 // ---------- 컷 계산 ----------
 
+// 컷 목록(뺀 컷 포함). 바꾼 순서가 있으면 그 순서로 — 반영(apply.cjs)과 같은 계산(Cuts.applyOrder).
 function cutsWithAdded() {
+  return Cuts.applyOrder(cutsDefaultOrder(), E().order);
+}
+
+const orderChanged = () => {
+  const now = cutsWithAdded().map((c) => c.name).join(',');
+  return now !== cutsDefaultOrder().map((c) => c.name).join(',');
+};
+
+// 한 칸 위(-1)·아래(+1)로. 뺀 컷도 자리는 지킨다.
+function moveCut(name, dir) {
+  const names = cutsWithAdded().map((c) => c.name);
+  const i = names.indexOf(name);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= names.length) return;
+  [names[i], names[j]] = [names[j], names[i]];
+  commit((e) => { e.order = names.join(',') === cutsDefaultOrder().map((c) => c.name).join(',') ? null : names; });
+}
+
+function cutsDefaultOrder() {
   const out = [];
   const placed = new Set();
   S.base.cuts.forEach((c) => {
@@ -200,7 +221,7 @@ const hookChanged = () => E().hook.text !== S.base.hook.text || E().hook.until !
 function changeCount() {
   if (!S.base) return 0;
   const e = E();
-  return e.removeWords.length + e.removeCuts.length + e.addCuts.length + changedCaptions().length
+  return e.removeWords.length + e.removeCuts.length + e.addCuts.length + changedCaptions().length + (orderChanged() ? 1 : 0)
     + (hookChanged() ? 1 : 0) + (e.style !== S.base.style ? 1 : 0) + (e.subsPosition !== S.base.subsPosition ? 1 : 0);
 }
 
@@ -212,6 +233,7 @@ function editsJson(withRequest = false) {
     removeWords: e.removeWords.map(wordById).filter(Boolean).map((w) => ({ id: w.id, clip: w.clip, s: w.s, e: w.e, text: w.w, done: false })),
     removeCuts: e.removeCuts.map((cut, i) => ({ id: `c${i + 1}`, cut, done: false })),
     addCuts: e.addCuts.map((a) => ({ id: a.name, clip: a.clip, start: a.start, dur: a.dur, after: a.after, done: false })),
+    order: orderChanged() ? cutsWithAdded().map((c) => c.name) : null,
     captions: changedCaptions().map((c) => ({
       id: c.id, clip: c.clip, s: c.s, e: c.e, from: S.base.captions.find((x) => x.id === c.id)?.text ?? null,
       text: c.gone ? null : c.text, ko: c.ko || '', pos: c.pos ?? null, gone: !!c.gone, done: false,
@@ -249,6 +271,7 @@ async function saveNow(withRequest = false) {
 function commit(fn) {
   if (isReadonly()) { toast(S.base ? '이전 버전은 고칠 수 없어요. 최신 버전을 열어 주세요.' : '이 영상은 스튜디오로 만든 게 아니라 고칠 수 없어요.'); return false; }
   S.undo.push(JSON.stringify(E()));
+  S.redo = [];
   fn(E());
   afterChange();
   return true;
@@ -257,9 +280,19 @@ function commit(fn) {
 function undo() {
   const snap = S.undo.pop();
   if (!snap) { toast('되돌릴 게 없어요.'); return; }
+  S.redo.push(JSON.stringify(E()));
   S.edits = JSON.parse(snap);
   afterChange();
   toast('되돌렸어요.');
+}
+
+function redo() {
+  const snap = S.redo.pop();
+  if (!snap) { toast('다시 할 게 없어요.'); return; }
+  S.undo.push(JSON.stringify(E()));
+  S.edits = JSON.parse(snap);
+  afterChange();
+  toast('다시 했어요.');
 }
 
 function afterChange() {
@@ -444,6 +477,9 @@ function renderTopbar() {
   const n = changeCount();
   $('changes').textContent = S.base ? `고친 곳 ${n}개` : '';
   $('render-btn').disabled = isReadonly() || n === 0;
+  $('undo-btn').disabled = !S.undo.length;
+  $('redo-btn').disabled = !S.redo.length;
+  $('undo-btn').hidden = $('redo-btn').hidden = isReadonly();
   $('render-btn').hidden = !S.base;
   $('plat-btn').hidden = !S.base;
   $('readonly-tag').hidden = !S.base || !isReadonly();
@@ -475,7 +511,7 @@ function toast(msg, action) {
 // ---------- 창 ----------
 
 function openModal(...kids) {
-  $('modal').replaceChildren(...kids);
+  $('modal').replaceChildren(...kids.filter((k) => k != null && k !== false));
   $('modal-bg').hidden = false;
   $('modal').querySelector('button')?.focus();
 }
@@ -504,11 +540,12 @@ function summaryList() {
     e.removeCuts.length && `컷 빼기 ${e.removeCuts.length}개 (${e.removeCuts.join(', ')})`,
     e.removeWords.length && `낱말 빼기 ${e.removeWords.length}개`,
     e.addCuts.length && `컷 추가 ${e.addCuts.length}개`,
+    orderChanged() && `컷 순서: ${cutsWithAdded().filter((c) => !e.removeCuts.includes(c.name)).map((c) => c.name).join(' → ')}`,
     changedCaptions().length && `자막 고침 ${changedCaptions().length}곳`,
     e.subsPosition !== S.base.subsPosition && `자막 기본 위치: ${{ top: '위', middle: '가운데', bottom: '아래' }[e.subsPosition]}`,
     hookChanged() && `후킹 문구: "${e.hook.text}" (${e.hook.until}초)`,
     e.style !== S.base.style && `스타일: ${styleById(e.style).name}`,
-    open && `반영 안 된 메모 ${open}개(Claude가 함께 반영)`,
+    open && `반영 안 된 메모 ${open}개(Claude가 함께 반영)${S.memos.some((m) => !m.done && m.cut) ? ' · 컷 이름이 붙은 메모는 그 컷을 고쳐요' : ''}`,
   ].filter(Boolean);
   return h('ul', {}, items.map((x) => h('li', {}, x)));
 }
@@ -614,6 +651,12 @@ function trackSeek(ev) {
 
 function bindEditor() {
   $('back').onclick = () => { setPlaying(false); location.hash = ''; };
+  $('undo-btn').onclick = () => undo();
+  $('redo-btn').onclick = () => redo();
+  ['nav-new', 'pill-new'].forEach((id) => { $(id).onclick = openNewVideoModal; });
+  ['nav-style', 'pill-style'].forEach((id) => { $(id).onclick = openRefModal; });
+  $('pill-apply').onclick = openApplyHelp;
+  $('nav-help').onclick = openHelp;
   $('play').onclick = () => setPlaying(!S.playing);
   $('mode-orig').onclick = () => setMode('orig');
   $('mode-edit').onclick = () => setMode('edit');
@@ -631,10 +674,11 @@ function bindEditor() {
 }
 
 function onKey(ev) {
-  if ($('editor').hidden) return;
   if (ev.key === 'Escape') { closeModal(); $('settings').hidden = true; return; }
+  if ($('editor').hidden) return;
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
-  if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'z' && !typing) { ev.preventDefault(); undo(); return; }
+  if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'z' && !typing) { ev.preventDefault(); if (ev.shiftKey) redo(); else undo(); return; }
+  if (ev.ctrlKey && !ev.metaKey && ev.key.toLowerCase() === 'y' && !typing) { ev.preventDefault(); redo(); return; }
   if (typing || !$('modal-bg').hidden) return;
   if (ev.key === ' ') { ev.preventDefault(); setPlaying(!S.playing); }
   else if (ev.key === 'ArrowLeft') seek(S.t - 1);
@@ -655,36 +699,113 @@ async function showHome() {
   $('editor').hidden = true;
   $('home').hidden = false;
   if (S.B) { vid().pause(); pv().pause(); }
+  await refreshHome();
+}
+
+// 상태 배지: Claude 기다리는 중 > 고치는 중 > 렌더됨
+function statusBadges(v) {
+  const out = [];
+  if (!v.studio) out.push(h('span', { class: 'badge' }, '보기·메모만'));
+  else if (v.requested) out.push(h('span', { class: 'badge add' }, 'Claude 기다리는 중'));
+  else if (v.editing) out.push(h('span', { class: 'badge warn' }, `고치는 중 ${v.editing}곳`));
+  else out.push(h('span', { class: 'badge ok' }, '렌더됨'));
+  if (v.memos) out.push(h('span', { class: 'badge warn' }, `메모 ${v.memos}`));
+  return out;
+}
+
+function homeCard(v) {
+  const p = S.platforms[v.platform];
+  return h('button', { class: 'card', onclick: () => { location.hash = `v=${encodeURIComponent(v.id)}`; } },
+    h('div', { class: 'thumb', style: { background: `linear-gradient(170deg, ${p?.color || '#8aa3b8'}, #3b3a36)` } },
+      h('video', { src: `/video?path=${encodeURIComponent(v.id)}#t=0.5`, preload: 'metadata', muted: true, playsinline: true }),
+      h('span', { class: 'open-tag' }, '스튜디오에서 열기')),
+    h('b', {}, v.date),
+    h('span', { class: 'meta-line' }, v.platform ? `${p?.label || v.platform} v${v.n} · ${p?.langLabel || ''} 자막` : v.name),
+    h('div', { class: 'badges' }, statusBadges(v)));
+}
+
+function renderHomeNav() {
+  const counts = { all: 0 };
+  const latest = S.list.filter((v) => v.latest || !v.platform);
+  latest.forEach((v) => { counts.all += 1; if (v.platform) counts[v.platform] = (counts[v.platform] || 0) + 1; });
+  const item = (id, label, color) => h('button', { class: `nav-item ${S.filter === id ? 'on' : ''}`, onclick: () => { S.filter = id; renderHome(); } },
+    color ? h('span', { class: 'dot', style: { background: color } }) : null, label, h('span', { class: 'n' }, String(counts[id] || 0)));
+  $('home-filter').replaceChildren(item('all', '전체 영상'),
+    ...Object.values(S.platforms).map((p) => item(p.id, `${p.label}`, p.color)));
+}
+
+function renderHome() {
+  renderHomeNav();
+  const latest = S.list.filter((v) => (v.latest || !v.platform) && (S.filter === 'all' || v.platform === S.filter))
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+  $('home-title').textContent = S.filter === 'all' ? '최근 영상' : `${S.platforms[S.filter]?.label || ''} 영상`;
+  const newCard = h('button', { class: 'card new', onclick: openNewVideoModal },
+    h('div', { class: 'thumb' }, '+', h('small', {}, '새 영상')), h('b', {}, '새 영상'), h('span', { class: 'meta-line' }, 'Claude에게 1차 편집 부탁하기'));
+  $('home-cards').replaceChildren(newCard, ...latest.map(homeCard));
+  if (!S.list.length) $('home-cards').append(h('p', { class: 'empty' }, '아직 영상이 없어요. 왼쪽 "+ 새 영상"을 눌러 순서를 보세요.'));
+}
+
+async function refreshHome() {
   try {
     const data = await api('/api/videos');
+    const changed = JSON.stringify(data.videos) !== JSON.stringify(S.list);
     S.list = data.videos;
     S.platforms = data.platforms;
+    if (changed || !$('home-cards').children.length) renderHome();
   } catch (err) {
-    $('home-cards').replaceChildren(h('p', { class: 'hint' }, `목록을 읽지 못했어요: ${err.message}`));
-    return;
+    $('home-cards').replaceChildren(h('p', { class: 'empty' }, `목록을 읽지 못했어요: ${err.message}`));
   }
-  const byDate = {};
-  for (const v of S.list) (byDate[v.date] ||= []).push(v);
-  const dates = Object.keys(byDate).sort().reverse();
-  if (!dates.length) {
-    $('home-cards').replaceChildren(h('p', {}, '아직 영상이 없어요. 날짜 폴더에 원본을 넣고 Claude에게 "샤오홍슈판 만들어줘"처럼 말해 보세요.'));
-    return;
-  }
-  $('home-cards').replaceChildren(...dates.map((d) => {
-    const list = byDate[d];
-    const latest = list.filter((v) => v.latest || !v.platform);
-    return h('div', {}, h('h3', { class: 'home-group' }, d), h('div', { class: 'cards' }, latest.map((v) => {
-      const p = S.platforms[v.platform];
-      return h('button', { class: 'card', onclick: () => { location.hash = `v=${encodeURIComponent(v.id)}`; } },
-        h('video', { class: 'thumb', src: `/video?path=${encodeURIComponent(v.id)}#t=0.5`, preload: 'metadata', muted: true, playsInline: true,
-          style: { background: `linear-gradient(170deg, ${p?.color || '#35546f'}, #15191d)` } }),
-        h('div', {}, h('b', {}, v.platform ? `${p?.label || v.platform} v${v.n}` : v.name),
-          p ? h('span', { class: 'badge plat' }, `${p.langLabel} 자막`) : h('span', { class: 'badge' }, '보기·메모만'),
-          v.memos ? h('span', { class: 'badge warn' }, `메모 ${v.memos}`) : null,
-          v.requested ? h('span', { class: 'badge add' }, '렌더 요청 중') : null,
-          h('div', { class: 'hint' }, '눌러서 열기')));
-    })));
-  }));
+}
+
+function openNewVideoModal() {
+  const ids = Object.keys(S.platforms);
+  let pick = ids.includes('reels') ? 'reels' : ids[0];
+  const folder = h('input', { type: 'text', value: `${String(new Date().getMonth() + 1).padStart(2, '0')}${String(new Date().getDate()).padStart(2, '0')} 선크림`, 'aria-label': '날짜 폴더 이름' });
+  const phraseEl = h('span', { class: 'grow' });
+  const phrase = () => `${folder.value.trim() || '0101 선크림'}으로 ${S.platforms[pick]?.label || ''}판 만들어줘`;
+  const copyBtn = h('button', { class: 'ghost small' }, '복사');
+  copyBtn.addEventListener('click', () => copyText(phrase(), copyBtn));
+  const seg = h('div', { class: 'seg' });
+  const draw = () => {
+    phraseEl.textContent = phrase();
+    seg.replaceChildren(...ids.map((p) => h('button', { class: p === pick ? 'on' : '', onclick: () => { pick = p; draw(); } }, `${S.platforms[p].label} · ${S.platforms[p].langLabel}`)));
+  };
+  folder.addEventListener('input', draw);
+  draw();
+  openModal(
+    h('h2', {}, '새 영상 만들기'),
+    h('ol', {},
+      h('li', {}, '작업 폴더 안에 날짜 폴더를 만들고 휴대폰 원본을 넣어요. 이름 예: ', h('code', {}, '1213 선크림')),
+      h('li', {}, '폴더 이름과 플랫폼을 고르고, 아래 문장을 Claude Code 창에 보내요'),
+      h('li', {}, '1~5분 뒤 이 화면에 카드가 생겨요(자동으로 확인해요)')),
+    h('div', { class: 'src-row' }, h('span', { class: 'hint' }, '날짜 폴더'), folder),
+    seg,
+    h('div', { class: 'say' }, phraseEl, copyBtn),
+    h('p', { class: 'hint' }, '효능을 말하는 제품이면 제품 페이지 주소도 같이 보내 주세요. Claude는 준 자료에 있는 효능만 자막에 써요.'),
+    h('div', { class: 'foot' }, h('button', { class: 'ghost', onclick: closeModal }, '닫기')),
+  );
+}
+
+function openApplyHelp() {
+  openModal(
+    h('h2', {}, '고친 것 반영하기'),
+    h('p', {}, '스튜디오에서 [다시 렌더] → [요청 남기기]를 누른 뒤, Claude Code 창에 이 문장을 보내요.'),
+    sayBox(SAY.apply),
+    h('p', { class: 'hint' }, '"Claude 기다리는 중" 카드가 반영할 영상이에요. 끝나면 새 버전 카드가 생겨요.'),
+    h('div', { class: 'foot' }, h('button', { class: 'ghost', onclick: closeModal }, '닫기')),
+  );
+}
+
+function openHelp() {
+  openModal(
+    h('h2', {}, '사용법'),
+    h('ol', {},
+      h('li', {}, h('b', {}, '새 영상'), ' — 날짜 폴더에 원본을 넣고 Claude에게 "○○판 만들어줘"'),
+      h('li', {}, h('b', {}, '고치기'), ' — 카드를 열고 왼쪽 컷 줄(순서·빼기·메모), 오른쪽 탭(대본·원본·자막·훅·스타일·메모)에서 고쳐요'),
+      h('li', {}, h('b', {}, '다시 렌더'), ' — [다시 렌더] → [요청 남기기] → Claude에게 "스튜디오 반영해줘"')),
+    h('p', { class: 'hint' }, '단축키: Space 재생·멈춤 · ← → 1초 · ⌘/Ctrl+Z 되돌리기 · ⌘/Ctrl+Shift+Z 다시 하기'),
+    h('div', { class: 'foot' }, h('button', { class: 'ghost', onclick: closeModal }, '닫기')),
+  );
 }
 
 async function openVideo(id) {
@@ -703,6 +824,7 @@ async function openVideo(id) {
   S.memos = B.feedback.items || [];
   S.words = buildWords(B.words);
   S.undo = [];
+  S.redo = [];
   S.sel = [];
   S.mode = 'orig';
   S.t = 0;
@@ -736,6 +858,7 @@ async function openVideo(id) {
 
 // 새 버전이 생기면 알려 준다(Claude가 렌더를 끝냈을 때).
 async function poll() {
+  if (!$('home').hidden) { refreshHome(); return; }
   if (!S.B || $('editor').hidden) return;
   try {
     const data = await api('/api/videos');

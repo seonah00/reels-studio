@@ -64,3 +64,16 @@ test('locate finds the cut under an edited time', () => {
   assert.deepEqual(locate(CUTS, 4.5), { cut: 'prod', clip: 'b', src: 0.5 });
   assert.equal(locate(CUTS, 0.5).cut, 'talk');
 });
+
+test('cut order: listed names follow the order, new cuts stay after their neighbour', () => {
+  const { applyOrder } = require('../lib/cuts.cjs');
+  const cuts = ['a1', 'add-1', 'b1', 'b2'].map((name) => ({ name }));
+  assert.deepEqual(applyOrder(cuts, ['b2', 'a1', 'b1']).map((c) => c.name), ['b2', 'a1', 'add-1', 'b1']);
+  assert.deepEqual(applyOrder(cuts, null).map((c) => c.name), ['a1', 'add-1', 'b1', 'b2']);
+});
+
+test('hook keeps its line break through edits validation', () => {
+  const { validateEdits } = require('../lib/edits.cjs');
+  assert.equal(validateEdits({ hook: { text: '첫 줄\n둘째 줄', until: 2 } }).hook.text, '첫 줄\n둘째 줄');
+  assert.deepEqual(validateEdits({ order: ['b2', 'a1'] }).order, ['b2', 'a1']);
+});

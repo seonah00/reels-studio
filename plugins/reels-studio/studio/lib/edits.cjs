@@ -14,9 +14,9 @@ function num(v, name) {
   if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > MAX_SEC) fail(`${name}는 0 이상의 초여야 해요.`);
   return Math.round(v * 1000) / 1000;
 }
-function str(v, name, { max = MAX_TEXT, allowEmpty = false } = {}) {
+function str(v, name, { max = MAX_TEXT, allowEmpty = false, keepLines = false } = {}) {
   if (typeof v !== 'string') fail(`${name}는 글자여야 해요.`);
-  const s = v.replace(/[\u0000-\u001f]/g, ' ').trim();
+  const s = (keepLines ? v.replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ') : v.replace(/[\u0000-\u001f]/g, ' ')).trim();
   if (!allowEmpty && !s) fail(`${name}가 비어 있어요.`);
   if ([...s].length > max) fail(`${name}는 ${max}자까지예요.`);
   return s;
@@ -71,6 +71,11 @@ function validateEdits(raw) {
         pos: pos(x.pos, `${n}.pos`), gone, ...done(x),
       };
     }),
+    // 컷 순서(컷 이름 목록). 없으면 원래 순서.
+    order: raw.order == null ? null : (() => {
+      if (!Array.isArray(raw.order) || raw.order.length > MAX_ITEMS) fail('order는 컷 이름 목록이어야 해요.');
+      return raw.order.map((x, i) => id(x, `order[${i}]`));
+    })(),
     subsPosition: pos(raw.subsPosition ?? 'bottom', 'subsPosition'),
     style: raw.style == null ? null : id(raw.style, 'style'),
     hook: null,
@@ -81,7 +86,7 @@ function validateEdits(raw) {
     if (typeof h !== 'object') fail('hook이 올바르지 않아요.');
     const until = num(h.until ?? 2, 'hook.until');
     if (until > 10) fail('hook.until은 10초까지예요.');
-    out.hook = { text: str(h.text ?? '', 'hook.text', { allowEmpty: true, max: 80 }), ko: typeof h.ko === 'string' ? h.ko.slice(0, 160) : '', until, ...(typeof h.from === 'string' ? { from: h.from.slice(0, 160) } : {}), ...done(h) };
+    out.hook = { text: str(h.text ?? '', 'hook.text', { allowEmpty: true, max: 80, keepLines: true }), ko: typeof h.ko === 'string' ? h.ko.slice(0, 160) : '', until, ...(typeof h.from === 'string' ? { from: h.from.slice(0, 160) } : {}), ...done(h) };
   }
   if (raw.request != null) {
     const r = raw.request;

@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const C = require('./lib/common.cjs');
 const { validateEdits } = require('./lib/edits.cjs');
-const { removeRanges, removeCutsByName, insertCuts, placeCaptions } = require('./lib/cuts.cjs');
+const { removeRanges, removeCutsByName, insertCuts, placeCaptions, applyOrder } = require('./lib/cuts.cjs');
 const { captionGroups } = require('./init.cjs');
 
 // 그 플랫폼의 다음 버전 번호(work·편집 둘 다 보고 가장 큰 것 + 1)
@@ -47,6 +47,11 @@ function applyEdits(base, edits, { wordsOf = () => [], name }) {
   for (const a of edits.addCuts) if (!known.has(a.clip)) throw new C.StudioError(`넣을 컷의 원본 ${a.clip}을 모르겠어요.`);
   cuts = insertCuts(cuts, edits.addCuts.map((a) => ({ name: a.id, clip: a.clip, start: a.start, dur: a.dur, after: a.after })));
   if (edits.addCuts.length) report.push(`컷 ${edits.addCuts.length}개 넣음`);
+  if (edits.order && edits.order.length) {
+    const before = cuts.map((c) => c.name).join(',');
+    cuts = applyOrder(cuts, edits.order);
+    if (cuts.map((c) => c.name).join(',') !== before) report.push('컷 순서 바꿈');
+  }
   cuts = removeRanges(cuts, edits.removeWords);
   if (edits.removeWords.length) report.push(`낱말 ${edits.removeWords.length}개 뺌`);
   if (!cuts.length) throw new C.StudioError('다 빼면 남는 컷이 없어요.');

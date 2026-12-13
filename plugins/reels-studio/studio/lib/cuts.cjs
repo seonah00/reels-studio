@@ -126,4 +126,17 @@ function locate(cuts, t) {
   return null;
 }
 
-module.exports = { MARGIN, MIN_PIECE, totalDuration, mergeIntervals, removeRanges, removeCutsByName, insertCuts, editPieces, placeCaptions, locate, uniqueName };
+// 컷 순서 바꾸기: order에 있는 이름은 그 순서로, 없는 이름(새로 넣은 컷 등)은 원래 앞 컷 바로 뒤에.
+function applyOrder(items, order, nameOf = (c) => c.name) {
+  if (!order || !order.length) return items;
+  const rank = new Map(order.map((n, i) => [n, i]));
+  const out = items.filter((c) => rank.has(nameOf(c))).sort((a, b) => rank.get(nameOf(a)) - rank.get(nameOf(b)));
+  items.forEach((c, i) => {
+    if (rank.has(nameOf(c))) return;
+    const at = i ? out.indexOf(items[i - 1]) + 1 : 0;
+    out.splice(at, 0, c);
+  });
+  return out;
+}
+
+module.exports = { applyOrder, MARGIN, MIN_PIECE, totalDuration, mergeIntervals, removeRanges, removeCutsByName, insertCuts, editPieces, placeCaptions, locate, uniqueName };

@@ -87,6 +87,19 @@ test('memo is saved with the cut name', () => withServer(async ({ base }) => {
   assert.equal(data.items[0].done, false);
 }));
 
+test('memo written from a cut row keeps that cut name; bad names fall back to time', () => withServer(async ({ base }) => {
+  const a = await (await post(base, `/api/feedback?video=${V2}`, { time: 0.1, text: '이 컷 더 길게', cut: 'add-2' })).json();
+  assert.equal(a.data.items.at(-1).cut, 'add-2');
+  const b = await (await post(base, `/api/feedback?video=${V2}`, { time: 1.2, text: '이상한 이름', cut: '../x' })).json();
+  assert.equal(b.data.items.at(-1).cut, 'a1');
+}));
+
+test('video list counts edits still waiting', () => withServer(async ({ base }) => {
+  await post(base, `/api/edits?video=${V2}`, { removeCuts: [{ cut: 'a1' }], order: ['b1', 'a1'] });
+  const { data } = await (await fetch(`${base}/api/videos`)).json();
+  assert.equal(data.videos.find((v) => v.id === decodeURIComponent(V2)).editing, 2);
+}));
+
 test('video supports range requests and unknown paths 404', () => withServer(async ({ base }) => {
   const res = await fetch(`${base}/video?path=${V2}`, { headers: { Range: 'bytes=0-99' } });
   assert.equal(res.status, 206);

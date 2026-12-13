@@ -5,18 +5,35 @@ const TABS = { cuts: renderCutsTab, words: renderWordsTab, source: renderSourceT
 const CLIP_COLORS = ['#35546f', '#6b5236', '#3f5f4b', '#5b3f6b', '#6b3f45', '#3f5d6b'];
 const clipColor = (clip) => CLIP_COLORS[(clip.charCodeAt(0) - 97) % CLIP_COLORS.length];
 
+// 넓은 화면(1180px~)에서는 컷이 왼쪽 줄에 늘 보이고, 오른쪽 탭에서는 빠진다.
+const WIDE = window.matchMedia('(min-width: 1180px)');
+const isWide = () => WIDE.matches;
+
+function setTab(tab) {
+  S.tab = tab;
+  document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x.dataset.tab === tab));
+  Object.keys(TABS).forEach((k) => { $(`tab-${k}`).hidden = k !== tab; });
+  renderTabs();
+}
+
 document.querySelectorAll('#tabs button').forEach((b) => {
-  b.onclick = () => {
-    if (b.disabled) return;
-    S.tab = b.dataset.tab;
-    document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
-    Object.keys(TABS).forEach((k) => { $(`tab-${k}`).hidden = k !== S.tab; });
-    renderTabs();
-  };
+  b.onclick = () => { if (!b.disabled) setTab(b.dataset.tab); };
 });
+WIDE.addEventListener('change', () => { if (S.B && !$('editor').hidden) renderTabs(); });
+
+function renderCutStrip() {
+  const strip = $('cutstrip');
+  if (!isWide()) { strip.replaceChildren(); return; }
+  if (!S.base) { strip.replaceChildren(h('p', { class: 'hint' }, '이 영상은 스튜디오로 만든 게 아니라 컷이 없어요.')); return; }
+  const keep = strip.scrollTop;
+  renderCutsTab(strip);
+  strip.scrollTop = keep;
+}
 
 function renderTabs() {
   if (!S.B) return;
+  if (isWide() && S.tab === 'cuts') { setTab(S.base ? 'words' : 'memo'); return; }
+  renderCutStrip();
   const el = $(`tab-${S.tab}`);
   if (el.contains(document.activeElement) && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
   const keep = el.scrollTop;
@@ -34,7 +51,7 @@ function onTickTabs() {
     return;
   }
   const g = segAt(S.t);
-  if (S.tab === 'cuts') document.querySelectorAll('.cut-item').forEach((el) => el.classList.toggle('cur', !!g && el.dataset.name === g.base));
+  document.querySelectorAll('.cut-item').forEach((el) => el.classList.toggle('cur', !!g && el.dataset.name === g.base));
   if (S.tab === 'words' && g) {
     const src = srcAt(S.t, g);
     document.querySelectorAll('.w').forEach((el) => {
@@ -54,28 +71,77 @@ function onTickTabs() {
 function renderCutsTab(el) {
   const before = total(segments('orig'));
   const after = total(segments('edit'));
+  const list = cutsWithAdded();
+  let shown = 0;
   el.replaceChildren(
-    h('div', { class: 'tab-head' }, h('h2', {}, '컷'), h('span', { class: 'hint' }, `${S.base.cuts.length}개 · ${before.toFixed(1)}초 → 고친 뒤 ${after.toFixed(1)}초`)),
-    h('p', { class: 'hint' }, '눌러서 그 컷으로 이동. 빠진 장면을 넣으려면 대본·원본 탭에서.'),
-    ...cutsWithAdded().map((c) => {
+    h('div', { class: 'tab-head' }, h('h2', {}, '컷'), h('span', { class: 'hint' }, `${list.length}개 · ${before.toFixed(1)}초 → ${after.toFixed(1)}초`),
+      orderChanged() ? h('button', { class: 'ghost small', onclick: () => commit((e) => { e.order = null; }) }, '순서 원래대로') : null),
+    h('p', { class: 'hint' }, '눌러서 그 컷으로 이동 · ↑↓ 순서 바꾸기 · ✎ 이 컷에 메모. 빠진 장면은 대본·원본 탭에서 넣어요.'),
+    ...list.map((c, i) => {
       const removed = E().removeCuts.includes(c.name);
+      if (!removed) shown += 1;
       const cutWords = removedIntervals(c.clip, c.start, c.start + c.dur).length;
+      const memos = S.memos.filter((m) => m.cut === c.name);
+      const stop = (fn) => (ev) => { ev.stopPropagation(); fn(); };
       return h('div', { class: `cut-item ${removed ? 'removed' : ''}`, 'data-name': c.name, onclick: () => {
         const t = timeOf(c.clip, c.start + 0.01);
         if (t == null) toast('지금 보기에서는 빠진 컷이에요. 보기를 바꿔 보세요.'); else seek(t);
       } },
+      h('span', { class: 'num' }, removed ? '–' : String(shown)),
       h('video', { class: 'sw', src: `${proxyUrl(c.clip)}#t=${(c.start + Math.min(c.dur / 2, 1)).toFixed(2)}`, preload: 'metadata', muted: true, playsinline: true,
         style: { background: clipColor(c.clip), borderLeft: `3px solid ${clipColor(c.clip)}` } }),
       h('div', { class: 'meta' }, h('b', {}, c.name), c.added ? h('span', { class: 'badge add' }, '추가') : null,
-        h('small', {}, `원본 ${c.clip} ${c.start.toFixed(1)}~${(c.start + c.dur).toFixed(1)}초 · ${c.dur.toFixed(1)}초${cutWords ? ` · 낱말 빼기 ${cutWords}곳` : ''}`)),
-      c.added
-        ? h('button', { class: 'ghost small danger', onclick: (ev) => { ev.stopPropagation(); commit((e) => { e.addCuts = e.addCuts.filter((a) => a.name !== c.name); }); } }, '추가 취소')
-        : h('button', { class: `ghost small ${removed ? '' : 'danger'}`, onclick: (ev) => { ev.stopPropagation(); commit((e) => {
-          e.removeCuts = removed ? e.removeCuts.filter((n) => n !== c.name) : [...e.removeCuts, c.name];
-        }); } }, removed ? '되살리기' : '빼기'));
+        h('small', {}, `원본 ${c.clip} ${c.start.toFixed(1)}~${(c.start + c.dur).toFixed(1)}초 · ${c.dur.toFixed(1)}초${cutWords ? ` · 낱말 빼기 ${cutWords}곳` : ''}`),
+        memos.length ? h('ul', { class: 'cut-memos' }, memos.map((m) => h('li', { class: m.done ? 'done' : '', title: m.text }, m.text))) : null),
+      h('div', { class: 'acts' },
+        h('button', { class: 'ghost tiny', title: '위로', 'aria-label': `${c.name} 위로`, disabled: i === 0 || isReadonly(), onclick: stop(() => moveCut(c.name, -1)) }, '↑'),
+        h('button', { class: 'ghost tiny', title: '아래로', 'aria-label': `${c.name} 아래로`, disabled: i === list.length - 1 || isReadonly(), onclick: stop(() => moveCut(c.name, 1)) }, '↓'),
+        h('button', { class: 'ghost tiny wide2', title: '이 컷에 메모', onclick: stop(() => openCutMemo(c)) }, memos.some((m) => !m.done) ? `✎ ${memos.filter((m) => !m.done).length}` : '✎ 메모'),
+        c.added
+          ? h('button', { class: 'ghost tiny wide2 danger', onclick: stop(() => commit((e) => { e.addCuts = e.addCuts.filter((a) => a.name !== c.name); e.order = e.order && e.order.filter((n) => n !== c.name); })) }, '추가 취소')
+          : h('button', { class: `ghost tiny wide2 ${removed ? '' : 'danger'}`, onclick: stop(() => commit((e) => {
+            e.removeCuts = removed ? e.removeCuts.filter((n) => n !== c.name) : [...e.removeCuts, c.name];
+          })) }, removed ? '되살리기' : '빼기')));
     }),
   );
   onTickTabs();
+}
+
+// 컷 메모의 시간: 렌더된 영상(원래대로)에서 그 컷이 시작하는 곳. 새로 넣은 컷이면 앞 컷이 끝나는 곳.
+function cutMemoTime(c) {
+  const orig = segments('orig');
+  const own = orig.find((g) => g.base === c.name);
+  if (own) return own.t0;
+  const prev = orig.filter((g) => g.base === c.after || (c.after && g.base.startsWith(`${c.after}-`))).pop();
+  return prev ? prev.t1 : memoTime();
+}
+
+function openCutMemo(c) {
+  const memos = S.memos.filter((m) => m.cut === c.name);
+  const ta = h('textarea', { rows: 3, placeholder: '예: 이 컷 조금 더 길게 / 여기 더 밝게 / 이 컷을 맨 앞으로' });
+  async function save() {
+    const text = ta.value.trim();
+    if (!text) { ta.focus(); return; }
+    try {
+      const fb = await api(`/api/feedback?video=${encodeURIComponent(V().id)}`, { time: +cutMemoTime(c).toFixed(2), text, cut: c.name });
+      S.memos = fb.items;
+      closeModal();
+      renderTabs();
+      renderTimeline();
+      toast(`${c.name}에 메모를 남겼어요`);
+    } catch (err) {
+      toast(`메모를 저장하지 못했어요: ${err.message}`);
+    }
+  }
+  ta.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); save(); } });
+  openModal(
+    h('h2', {}, `${c.name} 컷에 메모`),
+    h('p', { class: 'hint' }, `원본 ${c.clip} ${c.start.toFixed(1)}~${(c.start + c.dur).toFixed(1)}초. 메모에 컷 이름이 함께 저장돼서, 다른 컷을 빼거나 옮겨도 Claude가 이 컷을 찾아 고쳐요.`),
+    memos.length ? h('ul', { class: 'cut-memos' }, memos.map((m) => h('li', { class: m.done ? 'done' : '' }, m.text))) : null,
+    ta,
+    h('div', { class: 'foot' }, h('button', { class: 'ghost', onclick: closeModal }, '닫기'), h('button', { class: 'dark', onclick: save }, '메모 남기기')),
+  );
+  setTimeout(() => ta.focus(), 0);
 }
 
 // ---------- 대본 ----------
@@ -443,7 +509,8 @@ function renderMemoTab(el) {
       h('div', { class: 'src-row' }, h('span', { class: 'hint grow' }, '말로 설명할 고침("더 밝게", "더 길게")은 메모로. 다시 렌더할 때 Claude가 함께 반영해요.'),
         h('button', { class: 'primary', id: 'memo-at', onclick: save }, `${fmt(memoTime(), false)}에 메모`))),
     ...memos.map((m) => h('div', { class: `memo-item ${m.done ? 'done' : ''}`, onclick: () => { if (S.mode !== 'orig' && S.base) setMode('orig'); seek(m.time); } },
-      h('span', { class: 'mk' }, m.done ? '✓' : ''), h('span', { class: 'time' }, fmt(m.time, false)), h('span', { class: 'tx' }, m.text),
+      h('span', { class: 'mk' }, m.done ? '✓' : ''), h('span', { class: 'time' }, fmt(m.time, false)),
+      h('span', { class: 'tx' }, m.cut ? h('span', { class: 'badge cutname' }, m.cut) : null, m.text),
       m.done ? h('small', {}, `${m.doneIn || '새 버전'}에 반영됨`) : null)),
     ...(memos.length ? [] : [h('p', { class: 'hint' }, '아직 메모가 없어요.')]),
   );

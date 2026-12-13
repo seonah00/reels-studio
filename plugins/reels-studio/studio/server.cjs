@@ -95,6 +95,13 @@ function latestOf(videos, v) {
   return ![...videos.values()].some((o) => o.date === v.date && o.version && o.version.platform === v.version.platform && o.version.n > v.version.n);
 }
 
+// 아직 반영 안 된 고친 곳 개수(홈 카드의 "고치는 중 N곳").
+function pendingEditCount(edits) {
+  const n = (k) => (Array.isArray(edits[k]) ? edits[k].length : 0);
+  const hookChanged = edits.hook && typeof edits.hook.from === 'string' && edits.hook.from !== edits.hook.text;
+  return n('removeWords') + n('removeCuts') + n('addCuts') + n('captions') + (Array.isArray(edits.order) && edits.order.length ? 1 : 0) + (hookChanged ? 1 : 0);
+}
+
 function videoSummary(videos, v) {
   const fb = readJsonSafe(v.feedbackPath, { items: [] });
   const edits = fs.existsSync(v.editsPath) ? readJsonSafe(v.editsPath, null) : null;
@@ -105,6 +112,7 @@ function videoSummary(videos, v) {
     latest: latestOf(videos, v),
     memos: (fb.items || []).filter((i) => !i.done).length,
     requested: !!(edits && edits.request && !edits.request.done),
+    editing: edits && !(edits.request && edits.request.done) ? pendingEditCount(edits) : 0,
     mtimeMs: fs.statSync(v.filePath).mtimeMs,
   };
 }
@@ -154,7 +162,10 @@ function addMemo(v, body) {
     id: crypto.randomUUID().slice(0, 8),
     time: Math.round(time * 100) / 100,
     timecode: `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`,
-    cut: project ? locate(project.cuts, time)?.cut ?? null : null,
+    // 컷 줄에서 쓴 메모는 그 컷 이름을 그대로, 아니면 시간으로 찾은 컷.
+    cut: typeof body.cut === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(body.cut)
+      ? body.cut
+      : project ? locate(project.cuts, time)?.cut ?? null : null,
     text,
     createdAt: new Date().toISOString(),
     done: false,
