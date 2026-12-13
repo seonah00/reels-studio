@@ -12,7 +12,31 @@ const { hasFont, ensureFonts } = require('./fonts.cjs');
 const { readCustomFonts } = require('./lib/fontfile.cjs');
 
 const VIDEO_CHAIN = 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30,format=yuv420p';
-const LOUDNORM = 'loudnorm=I=-14:TP=-1:LRA=11';
+const LOUD = { I: -14, TP: -1, LRA: 11 };
+const LOUDNORM = `loudnorm=I=${LOUD.I}:TP=${LOUD.TP}:LRA=${LOUD.LRA}`;
+const LOUD_TOLERANCE = 0.5;
+
+// loudnorm 측정 결과(JSON)를 ffmpeg 출력에서 꺼낸다.
+function parseLoudnorm(stderr) {
+  const m = String(stderr).match(/\{[^{}]*"input_i"[^{}]*\}/);
+  if (!m) return null;
+  try { return JSON.parse(m[0]); } catch { return null; }
+}
+
+// 한 번에 맞춘 소리 크기는 짧은 영상에서 1 LU쯤 어긋난다 → 재 보고, 어긋나면 소리만 한 번 더 맞춘다(화면은 그대로 복사).
+function fixLoudness(ffmpeg, file, cwd) {
+  const probe = C.run(ffmpeg, ['-hide_banner', '-nostats', '-i', file, '-af', `${LOUDNORM}:print_format=json`, '-f', 'null', '-'], { cwd, allowFail: true });
+  const m = parseLoudnorm(probe.stderr);
+  if (!m || !Number.isFinite(+m.input_i) || +m.input_i < -70) return null;
+  if (Math.abs(+m.input_i - LOUD.I) <= LOUD_TOLERANCE && +m.input_tp <= LOUD.TP + 0.1) return +m.input_i;
+  const tmp = `${file}.loud.mp4`;
+  const af = `${LOUDNORM}:measured_I=${m.input_i}:measured_TP=${m.input_tp}:measured_LRA=${m.input_lra}:measured_thresh=${m.input_thresh}:offset=${m.target_offset}:linear=true,aresample=48000`;
+  const res = C.run(ffmpeg, ['-hide_banner', '-y', '-i', file, '-map', '0:v', '-map', '0:a', '-c:v', 'copy', '-af', af, '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', tmp], { cwd, allowFail: true });
+  if (res.status !== 0) { fs.rmSync(tmp, { force: true }); return +m.input_i; }
+  fs.renameSync(tmp, file);
+  const again = parseLoudnorm(C.run(ffmpeg, ['-hide_banner', '-nostats', '-i', file, '-af', `${LOUDNORM}:print_format=json`, '-f', 'null', '-'], { cwd, allowFail: true }).stderr);
+  return again ? +again.input_i : null;
+}
 
 function validateProject(p) {
   if (!p || p.format !== 'reels-studio/1') throw new C.StudioError('스튜디오 project 파일이 아니에요(format이 달라요).');
@@ -103,10 +127,11 @@ function render(root, projectFile, { force = false, log = () => {} } = {}) {
     const tail = (res.stderr || '').trim().split(/\r?\n/).slice(-12).join('\n');
     throw new C.StudioError(`렌더 실패 (기록: ${path.relative(root, logFile)})\n${tail}`);
   }
+  const lufs = project.cuts.some((c) => audioOf[c.clip]) ? fixLoudness(ffmpeg, tmpOut, work) : null;
   fs.renameSync(tmpOut, outFile);
-  const snapshot = { ...project, rendered: { at: new Date().toISOString(), duration: totalDuration(project.cuts), video: `${project.name}.mp4` } };
+  const snapshot = { ...project, rendered: { at: new Date().toISOString(), duration: totalDuration(project.cuts), video: `${project.name}.mp4`, lufs } };
   C.writeJsonAtomic(path.join(editDir, `${project.name}.project.json`), snapshot);
-  return { video: outFile, duration: snapshot.rendered.duration };
+  return { video: outFile, duration: snapshot.rendered.duration, lufs };
 }
 
 // 스튜디오에서 고른 글꼴(project.look) 목록.
@@ -134,4 +159,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { render, buildFfmpegArgs, validateProject, lookFonts };
+module.exports = { render, buildFfmpegArgs, validateProject, lookFonts, parseLoudnorm };

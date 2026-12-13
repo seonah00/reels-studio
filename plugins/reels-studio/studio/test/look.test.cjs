@@ -58,3 +58,10 @@ test('marked words get the highlight colour and dragged heights stay inside the 
   assert.throws(() => validateLook({ subs: { y: 2 } }, fail), /0.05~0.95/);
   assert.ok(validateLook({ subs: { font: 'my-dear-font' } }, fail));
 });
+
+test('loudness numbers are read from the ffmpeg loudnorm report', () => {
+  const { parseLoudnorm } = require('../render.cjs');
+  const err = '[Parsed_loudnorm_0 @ 0x1]\n{\n\t"input_i" : "-13.02",\n\t"input_tp" : "-1.00",\n\t"input_lra" : "5.10",\n\t"input_thresh" : "-23.4",\n\t"target_offset" : "0.2"\n}\n';
+  assert.equal(parseLoudnorm(err).input_i, '-13.02');
+  assert.equal(parseLoudnorm('nothing'), null);
+});

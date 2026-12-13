@@ -228,7 +228,8 @@ function removedRangesOrig() {
   return ranges;
 }
 
-const captionAt = (clip, src) => E().captions.find((c) => !c.gone && c.clip === clip && src >= c.s && src < c.e) || null;
+const captionsAt = (clip, src) => E().captions.filter((c) => !c.gone && c.clip === clip && src >= c.s && src < c.e);
+const captionAt = (clip, src) => captionsAt(clip, src)[0] || null;
 
 function changedCaptions() {
   return E().captions.filter((c) => {
@@ -440,16 +441,26 @@ function renderPlayer() {
   const hookEl = $('hook');
   capEl.hidden = true;
   hookEl.hidden = true;
+  if (!isEdit) $('cap-more').replaceChildren();
   if (isEdit && g) {
-    const c = S.capPreview ? captionAt(g.clip, srcAt(S.t, g)) : null;
     const hookOn = S.capPreview && E().hook.text && S.t < E().hook.until;
     // 렌더(ass.cjs)와 같은 규칙: 후킹 문구와 같은 높이의 자막은 후킹이 끝난 뒤에.
-    if (c && !(hookOn && hookClash(c.pos || E().subsPosition, !c.pos))) {
+    const shown = (S.capPreview ? captionsAt(g.clip, srcAt(S.t, g)) : [])
+      .filter((c) => !(hookOn && hookClash(c.pos || E().subsPosition, !c.pos)));
+    // 한 화면에 자막이 여럿이면 첫째는 끌어 옮길 수 있는 #cap, 나머지는 #cap-more에.
+    const [c, ...more] = shown;
+    if (c) {
       setCapText(capEl, c.text, P().maxChars || 14, effStyle(E().style).subs.accent);
       capStyle(capEl, E().style, c.pos || E().subsPosition, 1, true, !c.pos);
       capEl.dataset.capId = c.id;
       capEl.hidden = false;
     }
+    $('cap-more').replaceChildren(...more.map((m) => {
+      const el = h('div', { class: 'cap' });
+      setCapText(el, m.text, P().maxChars || 14, effStyle(E().style).subs.accent);
+      capStyle(el, E().style, m.pos || E().subsPosition, 1, true, !m.pos);
+      return el;
+    }));
     if (hookOn) {
       setCapText(hookEl, E().hook.text, Text.hookChars(P().maxChars || 14), effStyle(E().style).title.accent);
       hookStyle(hookEl, E().style);
@@ -463,6 +474,86 @@ function renderPlayer() {
   $('removed-flag').hidden = !inRemoved;
   $('time').textContent = `${fmt(S.t)} / ${fmt(S.base ? total(segs) : vid().duration)}`;
   $('play').textContent = S.playing ? '❚❚ 멈춤' : '▶ 재생';
+}
+
+// ---------- 이번 버전에서 바뀐 것 ----------
+
+// 컷 이름으로 두 버전의 시간을 잇는다(같은 이름 컷 안의 같은 자리). 못 찾으면 그대로.
+function mapTime(fromCuts, toCuts, t) {
+  let off = 0;
+  for (const c of fromCuts) {
+    if (t < off + c.dur || c === fromCuts[fromCuts.length - 1]) {
+      const inCut = Math.max(0, t - off);
+      const base = (n) => n.replace(/-\d+$/, '');
+      let acc = 0;
+      for (const d of toCuts) {
+        if (d.name === c.name || base(d.name) === base(c.name)) return acc + Math.min(inCut, Math.max(0, d.dur - 0.05));
+        acc += d.dur;
+      }
+      return null;
+    }
+    off += c.dur;
+  }
+  return null;
+}
+
+function cutStartIn(cuts, name) {
+  let acc = 0;
+  for (const c of cuts) { if (c.name === name) return acc; acc += c.dur; }
+  return null;
+}
+
+function goSameScene() {
+  const ch = S.changes;
+  const here = S.base ? S.base.cuts : [];
+  const t = (here.length && mapTime(here, ch.prevCuts, S.t)) ?? S.t;
+  location.hash = `v=${encodeURIComponent(ch.from)}&t=${t.toFixed(2)}&back=${encodeURIComponent(S.B.video.id)}&bt=${S.t.toFixed(2)}`;
+}
+
+function renderChanges() {
+  const el = $('verchanges');
+  const ch = S.changes;
+  if (S.nextVersion && S.nextVersion.id !== S.B.video.id) {
+    const nv = S.nextVersion;
+    el.hidden = false;
+    el.className = 'verchg ready';
+    el.replaceChildren(h('b', {}, `${versionLabel({ ...nv, latest: false })}가 나왔어요`), h('span', {}, ' 고친 곳과 메모가 반영됐는지 바로 확인해 보세요.'), h('span', { class: 'grow' }),
+      h('button', { class: 'dark small', onclick: () => { S.nextVersion = null; location.hash = `v=${encodeURIComponent(nv.id)}${S.mode === 'edit' ? `&t=${S.t.toFixed(2)}` : ''}`; } }, S.mode === 'edit' ? '새 버전 열기 (같은 자리)' : '새 버전 열기'));
+    return;
+  }
+  if (S.backTo) {
+    el.hidden = false;
+    el.className = 'verchg back';
+    el.replaceChildren(h('span', {}, `이전 버전을 보는 중이에요 (${versionLabel({ ...S.B.video, latest: false })}).`), h('span', { class: 'grow' }),
+      h('button', { class: 'dark small', onclick: () => { location.hash = `v=${encodeURIComponent(S.backTo.id)}&t=${S.backTo.t}`; } }, '← 새 버전 같은 자리로'));
+    return;
+  }
+  if (!ch || (!ch.report.length && !ch.memosDone.length && !ch.notes.length && !ch.memosLeft.length)) { el.hidden = true; return; }
+  const key = `changes-open:${S.B.video.id}`;
+  const open = localStorage.getItem(key) !== '0';
+  const go = (t) => { if (t == null) { toast('이 버전에서 그 장면을 찾지 못했어요.'); return; } setMode('orig'); seek(t); };
+  const here = S.base ? S.base.cuts : [];
+  const memoTimeHere = (m) => (m.cut ? cutStartIn(here, m.cut) : null) ?? (here.length ? mapTime(ch.prevCuts, here, m.time) : null);
+  const n = (ch.details || []).length + ch.report.filter((r) => !(ch.details || []).length || !/^(컷 길이|새 자막|자막 \d+곳|컷 \d+개 (뺌|넣음))/.test(r)).length + ch.notes.length + ch.memosDone.length;
+  el.hidden = false;
+  el.className = `verchg ${open ? 'open' : ''}`;
+  el.replaceChildren(
+    h('div', { class: 'verchg-head' },
+      h('b', {}, `${ch.fromName.replace(/_v/, ' v')} → 이번 버전에서 바뀐 것 ${n}개`),
+      ch.memosLeft.length ? h('span', { class: 'pill warn' }, `안 고친 메모 ${ch.memosLeft.length}`) : null,
+      h('span', { class: 'grow' }),
+      h('button', { class: 'ghost small', onclick: goSameScene, title: '지금 장면을 이전 버전에서 보기' }, '이전 버전 같은 장면 ⇄'),
+      h('button', { class: 'ghost small', onclick: () => { localStorage.setItem(key, open ? '0' : '1'); renderChanges(); } }, open ? '접기' : '펼치기')),
+    open ? h('ul', { class: 'verchg-list' },
+      ...(ch.details || []).map((d) => h('li', {}, '✓ ', h('span', { class: 'grow' }, d.text),
+        d.kind === 'remove' ? null : h('button', { class: 'ghost tiny', onclick: () => go(d.cut ? cutStartIn(here, d.cut) : timeOf(d.clip, d.s + 0.05)) }, '보기'))),
+      ...ch.report.filter((r) => !(ch.details || []).length || !/^(컷 길이|새 자막|자막 \d+곳|컷 \d+개 (뺌|넣음))/.test(r)).map((r) => h('li', {}, '✓ ', r)),
+      ...ch.notes.map((r) => h('li', {}, '✓ ', typeof r === 'string' ? r : r.text,
+        typeof r === 'object' && r.cut ? h('button', { class: 'ghost tiny', onclick: () => go(cutStartIn(here, r.cut)) }, '보기') : null)),
+      ...ch.memosDone.map((m) => h('li', {}, '✓ 메모 ', h('q', {}, m.text), h('button', { class: 'ghost tiny', onclick: () => go(memoTimeHere(m)) }, '보기'))),
+      ...ch.memosLeft.map((m) => h('li', { class: 'left' }, '○ 아직 안 고친 메모 ', h('q', {}, m.text))),
+      ...ch.hidden.map((t) => h('li', { class: 'left' }, '컷을 빼서 안 보이게 된 자막: ', h('q', {}, t)))) : null,
+  );
 }
 
 // ---------- 타임라인 ----------
@@ -959,6 +1050,13 @@ async function openVideo(id) {
   pv().removeAttribute('src');
   pv().dataset.clip = '';
   vid().src = `/video?path=${encodeURIComponent(id)}`;
+  if (S.jump != null) {
+    const to = S.jump;
+    vid().addEventListener('loadedmetadata', () => seek(to), { once: true });
+  }
+  S.changes = B.changes || null;
+  S.nextVersion = null;
+  renderChanges();
   $('home').hidden = true;
   $('editor').hidden = false;
   document.querySelectorAll('#tabs button').forEach((b) => {
@@ -980,7 +1078,15 @@ async function poll() {
     const fresh = data.videos.filter((v) => v.date === V().date && !S.seenVersions.has(v.id));
     fresh.forEach((v) => S.seenVersions.add(v.id));
     const next = fresh.find((v) => v.platform === V().platform && v.n > V().n);
-    if (next) toast(`${versionLabel({ ...next, latest: false })}가 나왔어요`, { label: '열기', fn: () => { location.hash = `v=${encodeURIComponent(next.id)}`; } });
+    if (next) {
+      // 금방 사라지는 알림 대신, 열 때까지 영상 위에 남는 띠. 버전 목록도 새로.
+      S.nextVersion = next;
+      S.B.siblings = data.videos.filter((v) => v.date === V().date);
+      S.B.video = { ...S.B.video, latest: false };
+      renderChanges();
+      renderTopbar();
+      toast(`${versionLabel({ ...next, latest: false })}가 나왔어요`);
+    }
     const fb = await api(`/api/feedback?video=${encodeURIComponent(V().id)}`);
     if (JSON.stringify(fb.items) !== JSON.stringify(S.memos)) {
       S.memos = fb.items;
@@ -991,7 +1097,9 @@ async function poll() {
 }
 
 function route() {
-  const m = /^#v=(.+)$/.exec(location.hash);
+  const m = /^#v=([^&]+)(?:&t=([\d.]+))?(?:&back=([^&]+))?(?:&bt=([\d.]+))?$/.exec(location.hash);
+  S.jump = m && m[2] ? +m[2] : null;
+  S.backTo = m && m[3] ? { id: decodeURIComponent(m[3]), t: +(m[4] || 0) } : null;
   if (m) openVideo(decodeURIComponent(m[1]));
   else showHome();
 }

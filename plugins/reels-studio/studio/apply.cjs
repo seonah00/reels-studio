@@ -71,11 +71,17 @@ function applyEdits(base, edits, { wordsOf = () => [], name }) {
     }
     const prev = idx >= 0 ? items[idx] : {};
     const next = { ...prev, id: c.id, clip: c.clip, s: c.s, e: c.e, text: c.text, ko: c.ko ?? prev.ko ?? c.text, pos: c.pos };
+    // 스튜디오에서 새로 쓴 자막: 영상 언어가 한국어가 아닌데 한글로 썼으면 번역이 필요하다.
+    if (idx < 0 && base.lang !== 'ko' && /[\uac00-\ud7a3]/.test(c.text)) { next.ko = c.text; next.needsTranslation = true; }
     items = idx >= 0 ? items.map((it, i) => (i === idx ? next : it)) : [...items, next];
   }
   const added = captionsForAdded(edits.addCuts, items, wordsOf, base.lang);
   items = [...items, ...added].sort((a, b) => (a.clip === b.clip ? a.s - b.s : a.clip.localeCompare(b.clip)));
-  if (edits.captions.length) report.push(`자막 ${edits.captions.length}곳 고침`);
+  // 스튜디오 [자막 추가]로 쓴 자막은 id가 u- 로 시작한다.
+  const fresh = edits.captions.filter((c) => !c.gone && c.id.startsWith('u-')).length;
+  const fixed = edits.captions.length - fresh;
+  if (fixed) report.push(`자막 ${fixed}곳 고침`);
+  if (fresh) report.push(`새 자막 ${fresh}개 추가`);
   if (added.length) report.push(`넣은 컷에 새 자막 ${added.length}개${base.lang !== 'ko' ? '(번역 필요)' : ''}`);
 
   const hidden = items.filter((it) => !placeCaptions(cuts, [it]).length).map((it) => it.text);
@@ -101,6 +107,8 @@ function applyEdits(base, edits, { wordsOf = () => [], name }) {
     hook,
     needsTranslation: items.some((it) => it.needsTranslation),
     from: { version: base.name, at: new Date().toISOString() },
+    // 스튜디오 "이번 버전에서 바뀐 것"에 보여 줄 목록. Claude가 메모로 더 고친 것은 render 전에 notes에 적는다.
+    changes: { report, hidden, notes: [] },
   };
   return { project, report, hidden };
 }

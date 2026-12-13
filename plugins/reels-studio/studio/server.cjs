@@ -140,6 +140,7 @@ function projectBundle(root, v) {
     fonts: fontList(root),
     platforms: Object.fromEntries(C.listPlatforms().map((p) => [p.id, p])),
     siblings: [...videos.values()].filter((o) => o.date === v.date).map((o) => videoSummary(videos, o)),
+    changes: changesFor(videos, v, project),
   };
   if (!project) return out;
   const work = path.join(v.datePath, C.WORK_DIR);
@@ -151,6 +152,39 @@ function projectBundle(root, v) {
     out.sources[clip] = { file, duration: info.duration || 0, hasAudio: !!info.hasAudio, proxy: fs.existsSync(path.join(work, 'proxy', `${clip}.mp4`)) };
   }
   return out;
+}
+
+// ---------- 이번 버전에서 바뀐 것: 바로 앞 버전의 요청·메모 중 이 영상에 반영된 것 ----------
+
+function changesFor(videos, v, project) {
+  if (!v.version) return null;
+  const prev = [...videos.values()]
+    .filter((o) => o.date === v.date && o.version && o.version.platform === v.version.platform && o.version.n < v.version.n)
+    .sort((a, b) => b.version.n - a.version.n)[0];
+  if (!prev) return null;
+  const fb = readJsonSafe(prev.feedbackPath, { items: [] });
+  const edits = readJsonSafe(prev.editsPath, null);
+  const prevProject = readJsonSafe(prev.projectPath, null);
+  const here = (x) => x && x.done && x.doneIn === v.file;
+  return {
+    from: prev.id,
+    fromName: prev.name,
+    report: project?.changes?.report || [],
+    notes: project?.changes?.notes || [],
+    hidden: project?.changes?.hidden || [],
+    requestDone: here(edits?.request),
+    memosDone: (fb.items || []).filter(here).map((m) => ({ id: m.id, time: m.time, cut: m.cut || null, text: m.text })),
+    memosLeft: (fb.items || []).filter((m) => !m.done).map((m) => ({ id: m.id, time: m.time, cut: m.cut || null, text: m.text })),
+    prevCuts: (prevProject?.cuts || []).map((c) => ({ name: c.name, dur: c.dur })),
+    // 어디가 바뀌었는지 짚어 볼 수 있게: 컷 이름·자막 위치.
+    details: here(edits?.request) ? [
+      ...(edits.trimCuts || []).map((x) => ({ kind: 'trim', cut: x.cut, text: `${x.cut} 컷 길이 ${Number(x.dur).toFixed(1)}초로` })),
+      ...(edits.addCuts || []).map((x) => ({ kind: 'add', cut: x.id, text: `${x.id} 컷 넣음` })),
+      ...(edits.removeCuts || []).map((x) => ({ kind: 'remove', text: `${x.cut} 컷 뺌` })),
+      ...(edits.captions || []).filter((c) => !c.gone && String(c.id).startsWith('u-')).map((c) => ({ kind: 'caption', clip: c.clip, s: c.s, text: `새 자막 "${c.text}"` })),
+      ...(edits.captions || []).filter((c) => !c.gone && !String(c.id).startsWith('u-') && c.text != null).map((c) => ({ kind: 'caption', clip: c.clip, s: c.s, text: `자막 고침 "${c.text}"` })),
+    ] : [],
+  };
 }
 
 // ---------- 메모 ----------

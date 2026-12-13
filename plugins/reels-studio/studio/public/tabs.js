@@ -197,7 +197,9 @@ function openCutMemo(c) {
   openModal(
     h('h2', {}, `${c.name} 컷에 메모`),
     h('p', { class: 'hint' }, `원본 ${c.clip} ${c.start.toFixed(1)}~${(c.start + c.dur).toFixed(1)}초. 메모에 컷 이름이 함께 저장돼서, 다른 컷을 빼거나 옮겨도 Claude가 이 컷을 찾아 고쳐요.`),
-    memos.length ? h('ul', { class: 'cut-memos' }, memos.map((m) => h('li', { class: m.done ? 'done' : '' }, m.text))) : null,
+    h('div', { class: 'memo-note' }, h('b', {}, '메모는 Claude에게 보내는 부탁이에요. '), '바로 바뀌지 않고, [다시 렌더 → 요청 남기기] 뒤 "스튜디오 반영해줘"라고 하면 새 버전에 반영돼요. ',
+      '길이·순서·빼기·자막처럼 직접 할 수 있는 건 ', h('button', { class: 'ghost tiny', onclick: () => { closeModal(); openTrim(c); } }, '✂ 길이'), ' ↑↓ 처럼 바로 고치면 [고친 대로]에서 바로 보여요.'),
+    memos.length ? h('ul', { class: 'cut-memos' }, memos.map((m) => h('li', { class: m.done ? 'done' : '' }, m.text, h('small', {}, m.done ? ` · ${m.doneIn || '새 버전'}에 반영됨` : ' · 아직 반영 전')))) : null,
     ta,
     h('div', { class: 'foot' }, h('button', { class: 'ghost', onclick: closeModal }, '닫기'), h('button', { class: 'dark', onclick: save }, '메모 남기기')),
   );
@@ -391,7 +393,7 @@ function renderSourceTab(el) {
 function posSeg(value, onPick, withDefault) {
   const opts = [...(withDefault ? [['', '기본']] : []), ['top', '위'], ['middle', '가운데'], ['bottom', '아래']];
   return h('div', { class: `seg ${withDefault ? 'mini' : ''}` }, opts.map(([v, label]) =>
-    h('button', { class: (value || '') === v ? 'on' : '', onclick: (ev) => { ev.stopPropagation(); onPick(v || null); } }, label)));
+    h('button', { class: (value || '') === v ? 'on' : '', 'data-v': v, onclick: (ev) => { ev.stopPropagation(); onPick(v || null); } }, label)));
 }
 
 function capTime(c) {
@@ -439,13 +441,52 @@ function hookSection() {
       h('button', { class: 'ghost small', onclick: openMoreHooks }, '다른 안 더 받기')),
     h('p', { class: 'hint' }, opts.length ? 'Claude가 만든 예시예요. 누르면 "고친 대로" 첫 화면에 보여요.' : '아직 예시가 없어요. "다른 안 더 받기"로 Claude에게 받아 보세요.'),
     ...opts.map((o) => h('button', { class: `hook-opt ${hk.text === o.text ? 'on' : ''}`, onclick: () => setHook({ text: o.text, ko: o.ko || '' }) },
-      h('b', {}, o.text), P().lang !== 'ko' && o.ko ? h('span', { class: 'ko' }, o.ko) : null, o.why ? h('small', {}, o.why) : null)),
+      (() => { const b = h('b'); setCapText(b, o.text.replace(/\n/g, ' '), 0, effStyle(E().style).title.accent); return b; })(), P().lang !== 'ko' && o.ko ? h('span', { class: 'ko' }, o.ko) : null, o.why ? h('small', {}, o.why) : null)),
     h('div', { class: 'src-row' }, h('span', { class: 'hint' }, '직접 고치기'), input,
       markButton(input, (v) => setHook({ text: v, ko: P().lang === 'ko' ? v.replace(/\n/g, ' ') : hk.ko }))),
     P().lang !== 'ko' && hk.ko ? h('span', { class: 'ko' }, hk.ko) : null,
     h('div', { class: 'src-row' }, h('span', { class: 'hint' }, '보이는 시간'), until,
       hookChanged() ? h('button', { class: 'ghost small', onclick: () => setHook(clone(S.base.hook)) }, '원래대로') : null),
   );
+}
+
+// ---------- 자막 추가: 지금 보는 시간에 새 자막 ----------
+
+const ADD_CAP_LENGTHS = [1, 1.5, 2, 3, 4];
+function openAddCaption() {
+  const segs = segments('edit');
+  const g = segAt(S.t, segs);
+  if (!g) { toast('먼저 영상을 열어 주세요.'); return; }
+  const src = srcAt(S.t, g);
+  const clipEnd = g.s0 + (g.t1 - g.t0);
+  const busy = captionsAt(g.clip, src);
+  const usedPos = new Set(busy.map((c) => c.pos || E().subsPosition));
+  let pos = ['bottom', 'top', 'middle'].find((p) => !usedPos.has(p)) || 'top';
+  let dur = 1.5;
+  const input = h('input', { type: 'text', placeholder: P().lang === 'ko' ? '넣을 자막' : `넣을 자막 (한국어로 쓰면 Claude가 ${P().langLabel}로 바꿔요)`, maxlength: 120 });
+  const lenSel = h('select', { onchange: (ev) => { dur = +ev.target.value; } },
+    ADD_CAP_LENGTHS.map((s) => h('option', { value: s, selected: s === dur }, `${s}초`)));
+  const posRow = posSeg(pos, (v) => { pos = v || 'bottom'; posRow.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === pos)); }, false);
+  const save = () => {
+    const text = input.value.trim();
+    if (!text) { toast('자막 글자를 써 주세요.'); input.focus(); return; }
+    const s = +src.toFixed(3);
+    const e = +Math.min(src + dur, Math.max(clipEnd, src + 0.5)).toFixed(3);
+    closeModal();
+    commit((ed) => {
+      ed.captions.push({ id: `u-${Date.now().toString(36)}`, clip: g.clip, s, e, text, ko: P().lang === 'ko' ? text : '', pos: pos === E().subsPosition && !busy.length ? null : pos, gone: false });
+    });
+    toast(busy.length ? '자막을 하나 더 얹었어요. [고친 대로]에서 같이 보여요.' : '자막을 넣었어요.');
+  };
+  input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') save(); });
+  openModal(
+    h('h2', {}, `${fmt(S.t)}에 자막 추가`),
+    h('p', { class: 'hint' }, busy.length ? `이 시간에 자막이 이미 ${busy.length}개 있어요. 겹치지 않게 다른 위치를 골라 두었어요.` : '이 장면 원본 시간에 붙어요. 컷을 옮겨도 장면을 따라가요.'),
+    input,
+    h('div', { class: 'src-row' }, h('span', { class: 'hint' }, '보이는 시간'), lenSel, h('span', { class: 'hint' }, '위치'), posRow),
+    h('div', { class: 'foot' }, h('span', { class: 'grow' }), h('button', { class: 'ghost', onclick: closeModal }, '닫기'), h('button', { class: 'dark', onclick: save }, '넣기')),
+  );
+  setTimeout(() => input.focus(), 50);
 }
 
 function renderCapsTab(el) {
@@ -466,7 +507,9 @@ function renderCapsTab(el) {
         }
       }), false)),
     h('p', { class: 'hint' }, '고친 글자는 "고친 대로" 보기에서 영상 위에 보여요. 낱말을 끌어서 고르고 [강조]를 누르면 강조색(스타일 탭에서 바꿈)으로 나와요. 높이는 영상 위 자막을 끌어서 옮겨요.'),
-    ...(caps.length ? [] : [h('p', { class: 'hint' }, '말자막이 없어요.')]),
+    h('div', { class: 'src-row' }, h('button', { class: 'dark small', disabled: isReadonly(), onclick: openAddCaption }, '+ 지금 시간에 자막 추가'),
+      h('span', { class: 'hint' }, '말이 없는 장면이나, 한 화면에 자막을 하나 더 얹을 때')),
+    ...(caps.length ? [] : [h('p', { class: 'hint' }, '말자막이 없어요. [+ 자막 추가]로 직접 넣을 수 있어요.')]),
     ...caps.map((c, i) => {
       const b = base.find((x) => x.id === c.id);
       const changed = !b || c.gone || b.text !== c.text || (b.pos ?? null) !== (c.pos ?? null);

@@ -61,6 +61,7 @@
   <main class="workspace">
     <aside class="cutstrip" id="cutstrip" aria-label="컷"></aside>
     <section class="stage">
+      <div class="verchg" id="verchanges" hidden></div>
       <div class="player-wrap">
         <div class="player" id="player">
           <video id="vid" playsinline preload="auto"></video>
@@ -68,6 +69,7 @@
           <div class="noproxy" id="noproxy" hidden>이 원본은 미리보기 파일이 없어요.<br>Claude에게 "스튜디오 준비해줘"라고 하면 만들어요.</div>
           <div class="hook" id="hook" hidden></div>
           <div class="cap" id="cap" hidden></div>
+          <div id="cap-more"></div>
           <div class="safe" id="safe" hidden>
             <div class="safe-top"></div><div class="safe-bottom"></div><div class="safe-right"></div>
           </div>
