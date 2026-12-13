@@ -55,6 +55,7 @@
     <label><input type="radio" name="delmode" value="dbl" checked> 낱말 지우기: 두 번 누르기</label>
     <label><input type="radio" name="delmode" value="select"> 낱말 지우기: 고르고 버튼</label>
     <label><input type="checkbox" id="opt-preview" checked> "고친 대로"에서 고친 자막을 영상 위에 보이기</label>
+    <button class="ghost narrow-only" id="plat-btn-2">다른 플랫폼판 만들기</button>
   </div>
   <div class="toast" id="toast" hidden></div>
 
@@ -93,6 +94,7 @@
         <div class="tl-row memo"><span class="tl-name">메모</span><div class="tl-track" id="tl-memos"></div></div>
         <div class="tl-overlay"><div class="tl-playhead" id="playhead"></div></div>
       </div>
+      <div class="pv-resize narrow-only" id="pv-resize" role="separator" aria-orientation="horizontal" title="끌어서 영상 크기 바꾸기 · 두 번 누르면 처음 크기"><span></span></div>
       <p class="hint keys">Space 재생·멈춤 · ← → 1초 · Delete 고른 낱말 빼기 · ⌘/Ctrl+Z 되돌리기 · ⌘/Ctrl+Shift+Z 다시 하기</p>
     </section>
 

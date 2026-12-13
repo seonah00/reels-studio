@@ -264,10 +264,45 @@ table.an th { color: var(--muted); font-weight: 600; width: 30%; }
   .home-main { padding: 22px 18px 40px; }
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
   #nav-new { display: none; }
-  .workspace { flex-direction: column; overflow-y: auto; }
-  .stage { flex: none; }
-  .player-wrap { height: 56vh; flex: none; }
-  .side { width: 100%; border-left: 0; }
+  /* 세로로 긴 창(Claude 앱 옆 창): 영상·타임라인은 위에 고정, 아래 탭만 스크롤 */
+  .workspace { flex-direction: column; overflow: hidden; }
+  .stage { flex: none; gap: 6px; padding: 8px 10px 0; }
+  .player-wrap { height: var(--pv-h, 36vh); flex: none; }
+  .side { width: 100%; flex: 1; min-height: 0; border-left: 0; }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 6px 8px; }
+  .tabs button { flex: none; }
+  .tab-body { padding: 12px 12px 22px; }
+  .topbar { gap: 6px 8px; padding: 7px 10px; }
+  /* 1줄: ← 홈 · 제목 / 2줄: 버전 · 되돌리기 · 고친 곳 · 다시 렌더 · ⚙ */
+  .topbar > * { order: 2; }
+  .topbar #back, .topbar #video-title, .topbar #settings-btn { order: 1; }
+  .topbar #video-title { flex: 1 1 calc(100% - 140px); min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 15px; }
+  .verchg-head { flex-wrap: nowrap; }
+  .verchg-head b { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .verchg-head .grow { display: none; }
+  .topbar > .grow, #saved { display: none; }
+  #version { margin-right: auto; max-width: 46vw; }
+  #plat-badge, #plat-btn { display: none; }
+  .keys { display: none; }
+  .controls { gap: 6px; }
+  .timeline { padding: 5px 6px; gap: 2px; }
+  .tl-track { height: 20px; }
+  .tl-row.memo .tl-track { height: 12px; }
+  .verchg { margin: 0; padding: 6px 10px; font-size: 12.5px; }
+  .verchg-list { max-height: 96px; }
+  /* 컷 목록: 버튼을 한 줄로, 작은 화면 */
+  .cut-item { align-items: center; padding: 5px 6px; }
+  .cut-item .sw { width: 32px; height: 56px; }
+  .cut-item .acts { grid-template-columns: repeat(5, auto); }
+  .cut-item .acts .wide2 { grid-column: auto; }
+}
+.narrow-only { display: none; }
+@media (max-width: 900px) {
+  .narrow-only { display: block; }
+  .pv-resize { height: 14px; margin: 0 -10px; cursor: row-resize; touch-action: none; display: flex; align-items: center; justify-content: center; }
+  .pv-resize span { width: 44px; height: 4px; border-radius: 4px; background: var(--line); }
+  .pv-resize:hover span { background: var(--muted); }
+  .settings .narrow-only { margin-top: 8px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
@@ -323,3 +358,14 @@ table.an th { color: var(--muted); font-weight: 600; width: 30%; }
 .verchg.ready { display: flex; align-items: center; gap: 6px; background: #e6f6ea; border-color: #b7e0c2; }
 .memo-note button { white-space: nowrap; }
 .hook-opt em.hl { color: #9a7400 !important; background: #fff3a6; font-style: normal; border-radius: 3px; padding: 0 2px; }
+
+/* 아주 좁은 창(440px 이하): 버튼을 조금 작게 해서 머리 2줄·조작 1줄로 */
+@media (max-width: 440px) {
+  .topbar button, .topbar select, .controls button { padding: 4px 9px; font-size: 12.5px; }
+  .topbar .icon { width: 28px; height: 28px; padding: 0; }
+  #version { max-width: 36vw; }
+  .changes { font-size: 12.5px; }
+  .seg button { padding: 4px 9px; }
+  .controls .hint { font-size: 11.5px; }
+  .time { font-size: 12.5px; }
+}

@@ -542,6 +542,37 @@ function goSameScene() {
   location.hash = `v=${encodeURIComponent(ch.from)}&t=${t.toFixed(2)}&back=${encodeURIComponent(S.B.video.id)}&bt=${S.t.toFixed(2)}`;
 }
 
+const isNarrow = () => window.matchMedia('(max-width: 900px)').matches;
+
+// 세로로 긴 창: 영상과 탭 사이 막대를 끌어 영상 높이를 바꾼다(창 높이의 22~70%, 기억함).
+const PV_H_KEY = 'studio-pv-h';
+const PV_H_MIN = 22;
+const PV_H_MAX = 70;
+function setPvHeight(vh) {
+  const v = Math.round(Math.min(PV_H_MAX, Math.max(PV_H_MIN, vh)));
+  document.documentElement.style.setProperty('--pv-h', `${v}vh`);
+  return v;
+}
+function bindPvResize() {
+  const bar = $('pv-resize');
+  const saved = Number(localStorage.getItem(PV_H_KEY));
+  if (saved) setPvHeight(saved);
+  bar.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    bar.setPointerCapture(ev.pointerId);
+    const startY = ev.clientY;
+    const startH = $('player').parentElement.getBoundingClientRect().height;
+    const move = (e) => {
+      const v = setPvHeight(((startH + e.clientY - startY) / window.innerHeight) * 100);
+      localStorage.setItem(PV_H_KEY, String(v));
+    };
+    const up = () => { bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', up); };
+    bar.addEventListener('pointermove', move);
+    bar.addEventListener('pointerup', up);
+  });
+  bar.addEventListener('dblclick', () => { localStorage.removeItem(PV_H_KEY); document.documentElement.style.removeProperty('--pv-h'); });
+}
+
 function renderChanges() {
   const el = $('verchanges');
   const ch = S.changes;
@@ -562,7 +593,8 @@ function renderChanges() {
   }
   if (!ch || (!ch.report.length && !ch.memosDone.length && !ch.notes.length && !ch.memosLeft.length)) { el.hidden = true; return; }
   const key = `changes-open:${S.B.video.id}`;
-  const open = localStorage.getItem(key) !== '0';
+  const pref = localStorage.getItem(key);
+  const open = pref ? pref !== '0' : !isNarrow();
   const go = (t) => { if (t == null) { toast('이 버전에서 그 장면을 찾지 못했어요.'); return; } setMode('orig'); seek(t); };
   const here = S.base ? S.base.cuts : [];
   const memoTimeHere = (m) => (m.cut ? cutStartIn(here, m.cut) : null) ?? (here.length ? mapTime(ch.prevCuts, here, m.time) : null);
@@ -574,7 +606,7 @@ function renderChanges() {
       h('b', {}, `${ch.fromName.replace(/_v/, ' v')} → 이번 버전에서 바뀐 것 ${n}개`),
       ch.memosLeft.length ? h('span', { class: 'pill warn' }, `안 고친 메모 ${ch.memosLeft.length}`) : null,
       h('span', { class: 'grow' }),
-      h('button', { class: 'ghost small', onclick: goSameScene, title: '지금 장면을 이전 버전에서 보기' }, '이전 버전 같은 장면 ⇄'),
+      h('button', { class: 'ghost small', onclick: goSameScene, title: '지금 장면을 이전 버전에서 보기' }, '⇄ 이전 버전'),
       h('button', { class: 'ghost small', onclick: () => { localStorage.setItem(key, open ? '0' : '1'); renderChanges(); } }, open ? '접기' : '펼치기')),
     open ? h('ul', { class: 'verchg-list' },
       ...(ch.details || []).map((d) => h('li', {}, '✓ ', h('span', { class: 'grow' }, d.text),
@@ -584,7 +616,7 @@ function renderChanges() {
         typeof r === 'object' && r.cut ? h('button', { class: 'ghost tiny', onclick: () => go(cutStartIn(here, r.cut)) }, '보기') : null)),
       ...ch.memosDone.map((m) => h('li', {}, '✓ 메모 ', h('q', {}, m.text), h('button', { class: 'ghost tiny', onclick: () => go(memoTimeHere(m)) }, '보기'))),
       ...ch.memosLeft.map((m) => h('li', { class: 'left' }, '○ 아직 안 고친 메모 ', h('q', {}, m.text))),
-      ...ch.hidden.map((t) => h('li', { class: 'left' }, '컷을 빼서 안 보이게 된 자막: ', h('q', {}, t)))) : null,
+      ...ch.hidden.map((t) => h('li', { class: 'left' }, '컷을 빼서 안 보이게 된 자막: ', h('q', {}, t)))) : '',
   );
 }
 
@@ -670,6 +702,7 @@ function renderTopbar() {
   $('undo-btn').hidden = $('redo-btn').hidden = isReadonly();
   $('render-btn').hidden = !S.base;
   $('plat-btn').hidden = !S.base;
+  $('plat-btn-2').hidden = !S.base;
   $('readonly-tag').hidden = !S.base || !isReadonly();
   $('readonly-tag').textContent = S.base ? '이전 버전 · 읽기만' : '';
   $('mode-orig').classList.toggle('on', S.mode === 'orig');
@@ -905,6 +938,7 @@ function bindEditor() {
   $('render-btn').onclick = openRenderModal;
   $('version').onchange = (ev) => { location.hash = `v=${encodeURIComponent(ev.target.value)}`; };
   $('plat-btn').onclick = openPlatformModal;
+  $('plat-btn-2').onclick = () => { $('settings').hidden = true; openPlatformModal(); };
   $('settings-btn').onclick = () => { $('settings').hidden = !$('settings').hidden; };
   document.querySelectorAll('input[name=delmode]').forEach((r) => { r.onchange = () => { S.delMode = r.value; S.sel = []; renderTabs(); }; });
   $('opt-preview').onchange = (ev) => { S.capPreview = ev.target.checked; renderPlayer(); };
@@ -1143,6 +1177,7 @@ function route() {
 
 window.addEventListener('DOMContentLoaded', () => {
   bindEditor();
+  bindPvResize();
   window.addEventListener('hashchange', route);
   route();
   setInterval(poll, POLL_MS);
