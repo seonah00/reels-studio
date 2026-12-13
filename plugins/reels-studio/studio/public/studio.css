@@ -267,7 +267,7 @@ table.an th { color: var(--muted); font-weight: 600; width: 30%; }
   /* 세로로 긴 창(Claude 앱 옆 창): 영상·타임라인은 위에 고정, 아래 탭만 스크롤 */
   .workspace { flex-direction: column; overflow: hidden; }
   .stage { flex: none; gap: 6px; padding: 8px 10px 0; }
-  .player-wrap { height: var(--pv-h, 36vh); flex: none; }
+  .player-wrap { height: var(--pv-h, 50vh); flex: none; transition: height .15s; }
   .side { width: 100%; flex: 1; min-height: 0; border-left: 0; }
   .tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 6px 8px; }
   .tabs button { flex: none; }
@@ -287,6 +287,9 @@ table.an th { color: var(--muted); font-weight: 600; width: 30%; }
   .controls { gap: 6px; }
   .timeline { padding: 5px 6px; gap: 2px; }
   .tl-track { height: 20px; }
+  .tl-block { line-height: 20px; font-size: 10.5px; padding: 0 3px; }
+  #tl-caps .tl-block { font-size: 0; }
+  .tl-overlay { inset: 5px 6px 5px 40px; }
   .tl-row.memo .tl-track { height: 12px; }
   .verchg { margin: 0; padding: 6px 10px; font-size: 12.5px; }
   .verchg-list { max-height: 96px; }
@@ -299,9 +302,11 @@ table.an th { color: var(--muted); font-weight: 600; width: 30%; }
 .narrow-only { display: none; }
 @media (max-width: 900px) {
   .narrow-only { display: block; }
-  .pv-resize { height: 14px; margin: 0 -10px; cursor: row-resize; touch-action: none; display: flex; align-items: center; justify-content: center; }
-  .pv-resize span { width: 44px; height: 4px; border-radius: 4px; background: var(--line); }
+  .pv-resize { height: 22px; margin: 0 -10px; cursor: row-resize; touch-action: none; display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .pv-resize span { width: 36px; height: 4px; border-radius: 4px; background: #cdbf9f; }
+  .pv-resize em { font-style: normal; font-size: 11px; color: var(--muted); }
   .pv-resize:hover span { background: var(--muted); }
+  .pv-resize:hover em { color: var(--text); }
   .settings .narrow-only { margin-top: 8px; }
 }
 @media (prefers-reduced-motion: reduce) {

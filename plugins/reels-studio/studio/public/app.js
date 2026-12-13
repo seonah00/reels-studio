@@ -545,9 +545,10 @@ function goSameScene() {
 const isNarrow = () => window.matchMedia('(max-width: 900px)').matches;
 
 // 세로로 긴 창: 영상과 탭 사이 막대를 끌어 영상 높이를 바꾼다(창 높이의 22~70%, 기억함).
-const PV_H_KEY = 'studio-pv-h';
+const PV_H_KEY = 'studio-pv-h2';
 const PV_H_MIN = 22;
-const PV_H_MAX = 70;
+const PV_H_MAX = 82;
+const PV_H_BIG = 76;
 function setPvHeight(vh) {
   const v = Math.round(Math.min(PV_H_MAX, Math.max(PV_H_MIN, vh)));
   document.documentElement.style.setProperty('--pv-h', `${v}vh`);
@@ -570,7 +571,25 @@ function bindPvResize() {
     bar.addEventListener('pointermove', move);
     bar.addEventListener('pointerup', up);
   });
-  bar.addEventListener('dblclick', () => { localStorage.removeItem(PV_H_KEY); document.documentElement.style.removeProperty('--pv-h'); });
+  bar.addEventListener('dblclick', () => { localStorage.removeItem(PV_H_KEY); document.documentElement.style.removeProperty('--pv-h'); syncBigBtn(); });
+  // [⤢ 크게]: 영상을 화면 대부분으로 키웠다가 다시 누르면 전 크기로.
+  $('pv-big').addEventListener('click', () => {
+    const big = $('pv-big').dataset.prev != null;
+    if (big) {
+      const prev = $('pv-big').dataset.prev;
+      delete $('pv-big').dataset.prev;
+      if (prev) setPvHeight(Number(prev)); else document.documentElement.style.removeProperty('--pv-h');
+    } else {
+      $('pv-big').dataset.prev = localStorage.getItem(PV_H_KEY) || '';
+      setPvHeight(PV_H_BIG);
+    }
+    syncBigBtn();
+  });
+  syncBigBtn();
+}
+function syncBigBtn() {
+  const big = $('pv-big').dataset.prev != null;
+  $('pv-big').textContent = big ? '⤡ 원래 크기' : '⤢ 크게';
 }
 
 function renderChanges() {
