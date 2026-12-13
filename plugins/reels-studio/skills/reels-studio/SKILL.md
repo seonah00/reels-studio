@@ -30,6 +30,7 @@ description: 세로 영상(인스타 릴스·틱톡·샤오홍슈·더우인)을
 
 ## 1. 플랫폼판 만들기 ("샤오홍슈판 만들어줘")
 1. `node S/prepare.cjs <작업> "<날짜>"` — 원본을 a, b, c…로 정리, 미리보기·받아쓰기. (한 번만, 다시 해도 있는 건 건너뜀)
+   - 미리보기는 0.5초마다 키프레임. 0.9.6 전에 만든 폴더는 다시 돌리면 미리보기만 새로 만든다(받아쓰기는 그대로). 사용자가 "스튜디오에서 영상이 멈춘 것처럼 끊긴다"고 하면 이것부터 돌린다.
 2. `node S/init.cjs <작업> "<날짜>" --platform xhs [--platform tiktok] [--style basic]` → `work/xhs_v1.json`
    - 플랫폼: `xhs`(샤오홍슈·중국어) `douyin`(더우인·중국어) `tiktok`(영어) `reels`(한국어). 기본값은 `S/../defaults/platforms/<id>.json`
 3. project를 읽고 Claude가 다듬는다.

@@ -337,7 +337,40 @@ function afterChange() {
 // ---------- 영상 ----------
 
 const vid = () => $('vid');
-const pv = () => $('pv');
+// 원본마다 미리보기 <video>를 하나씩 두고 미리 불러 둔다. 컷이 다른 원본으로 넘어가도 파일을 다시 열지 않고 보이는 것만 바꾼다.
+const pool = () => (S.pvPool ||= {});
+const pv = () => S.pvCur || $('pv');
+function pvFor(clip) {
+  let el = pool()[clip];
+  if (!el) {
+    el = document.createElement('video');
+    el.playsInline = true;
+    el.preload = 'auto';
+    el.muted = true;
+    el.hidden = true;
+    el.src = proxyUrl(clip);
+    $('pv').before(el);
+    pool()[clip] = el;
+  }
+  return el;
+}
+function showPv(el) {
+  Object.values(pool()).forEach((x) => {
+    if (x === el) return;
+    x.hidden = true;
+    x.muted = true;
+    if (!x.paused) x.pause();
+  });
+  if (el) el.hidden = false;
+  S.pvCur = el;
+}
+function resetPool() {
+  Object.values(pool()).forEach((x) => { x.pause(); x.removeAttribute('src'); x.load(); x.remove(); });
+  S.pvPool = {};
+  S.pvCur = null;
+}
+// 미리보기가 그 자리를 그릴 준비가 됐나(옮기는 중이면 시계를 멈춰 기다린다).
+const pvReady = (el) => !el.seeking && el.readyState >= 3;
 const proxyUrl = (clip) => `/proxy?video=${encodeURIComponent(V().id)}&clip=${clip}`;
 
 // 끌어 옮긴 높이(0~1)를 렌더(ass.cjs clampY)와 같은 안전 영역 안으로.
@@ -404,25 +437,25 @@ function hookStyle(el, styleId) {
 
 // "고친 대로": 미리보기 파일을 컷마다 갈아 끼우며 재생한다.
 function syncProxy(force = false) {
-  const g = segAt(S.t);
+  const segs = segments();
+  const g = segAt(S.t, segs);
   if (!g) return;
-  const src = S.B.sources[g.clip];
-  const has = src && src.proxy;
+  const has = S.B.sources[g.clip]?.proxy;
   $('noproxy').hidden = !!has;
-  pv().hidden = !has;
-  if (!has) return;
-  const url = proxyUrl(g.clip);
+  if (!has) { showPv(null); return; }
+  const el = pvFor(g.clip);
   const want = srcAt(S.t, g);
-  if (pv().dataset.clip !== g.clip) {
-    pv().dataset.clip = g.clip;
-    pv().src = url;
-    pv().currentTime = want;
-  } else if (force || Math.abs(pv().currentTime - want) > 0.25) {
-    pv().currentTime = want;
+  if (S.pvCur !== el) { showPv(el); force = true; }
+  if (force || (!el.seeking && Math.abs(el.currentTime - want) > 0.3)) el.currentTime = want;
+  el.muted = false;
+  if (S.playing && el.paused) el.play().catch(() => {});
+  if (!S.playing && !el.paused) el.pause();
+  // 다음 컷이 다른 원본이면 1초 전에 그 시작 자리로 미리 옮겨 둔다.
+  const nx = segs[segs.indexOf(g) + 1];
+  if (S.playing && nx && nx.clip !== g.clip && g.t1 - S.t < 1 && S.B.sources[nx.clip]?.proxy) {
+    const ne = pvFor(nx.clip);
+    if (ne.paused && !ne.seeking && Math.abs(ne.currentTime - nx.s0) > 0.05) ne.currentTime = nx.s0;
   }
-  if (S.playing && pv().paused) pv().play().catch(() => {});
-  if (!S.playing && !pv().paused) pv().pause();
-  pv().muted = false;
 }
 
 function renderPlayer() {
@@ -431,9 +464,8 @@ function renderPlayer() {
   vid().hidden = isEdit;
   $('mode-note').hidden = !isEdit;
   if (!isEdit) {
-    pv().hidden = true;
+    showPv(null);
     $('noproxy').hidden = true;
-    if (!pv().paused) pv().pause();
   }
   const segs = segments();
   const g = segAt(S.t, segs);
@@ -773,11 +805,15 @@ function loop(ts) {
       S.t = vid().currentTime || 0;
       S.playing = !vid().paused && !vid().ended;
     } else if (S.playing) {
-      const before = segAt(S.t);
-      S.t += dt;
+      // 미리보기 영상을 시계로 쓴다: 옮기는 중이면 기다리고, 재생 중이면 영상 시간을 따른다.
+      const segs = segments();
+      const g = segAt(S.t, segs);
+      const el = g && S.B.sources[g.clip]?.proxy ? S.pvCur : null;
+      if (!el) S.t += dt;
+      else if (el === pool()[g.clip] && pvReady(el) && !el.paused) S.t = Math.max(S.t, g.t0 + (el.currentTime - g.s0));
       if (S.t >= total()) { S.t = Math.max(0, total() - 0.01); S.playing = false; }
-      const after = segAt(S.t);
-      syncProxy(before !== after);
+      const after = segAt(S.t, segs);
+      syncProxy(!g || !after || after.t0 !== g.t0);
     }
     if (S.playing || S.lastDrawnT !== S.t) {
       S.lastDrawnT = S.t;
@@ -1047,9 +1083,10 @@ async function openVideo(id) {
     S.tab = 'memo';
   }
   $('saved').textContent = B.edits && !B.edits.request?.done ? '저장됨' : '';
-  pv().removeAttribute('src');
-  pv().dataset.clip = '';
+  resetPool();
   vid().src = `/video?path=${encodeURIComponent(id)}`;
+  // 이 영상에 쓰인 원본의 미리보기를 미리 불러 둔다(첫 재생부터 끊기지 않게).
+  if (S.base) [...new Set(S.base.cuts.map((c) => c.clip))].forEach((clip) => { if (B.sources?.[clip]?.proxy) pvFor(clip); });
   if (S.jump != null) {
     const to = S.jump;
     vid().addEventListener('loadedmetadata', () => seek(to), { once: true });
