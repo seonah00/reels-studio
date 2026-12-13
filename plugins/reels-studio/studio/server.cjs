@@ -1,6 +1,7 @@
 'use strict';
 // 편집 스튜디오 서버. Node 내장 모듈만 쓴다. 이 컴퓨터(127.0.0.1)에서만 열린다.
-// 쓰는 파일은 영상 옆 <이름>.edits.json · <이름>.feedback.json 두 개뿐. 영상·원본·project는 읽기만.
+// 쓰는 파일은 영상 옆 <이름>.edits.json · <이름>.feedback.json, 그리고 "내 스타일로 저장"한 styles/my-N/style.json뿐.
+// 영상·원본·project는 읽기만.
 // 실행: node server.cjs --root <작업 폴더> [--port 4190]
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -10,6 +11,8 @@ const { pipeline } = require('node:stream');
 const C = require('./lib/common.cjs');
 const { validateEdits } = require('./lib/edits.cjs');
 const { locate } = require('./lib/cuts.cjs');
+const { FONT_LIST, validateLook, applyLook } = require('./lib/look.cjs');
+const { hasFont } = require('./fonts.cjs');
 
 const DEFAULT_PORT = 4190;
 const HOST = '127.0.0.1';
@@ -24,7 +27,7 @@ const STATIC = {
 };
 const VIDEO_TYPES = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm' };
 const CSP = [
-  "default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "media-src 'self'", "img-src 'self' data:",
+  "default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "media-src 'self'", "img-src 'self' data:", "font-src 'self'",
   "connect-src 'self'", "frame-ancestors 'none'", "base-uri 'none'", "form-action 'none'",
 ].join('; ');
 
@@ -131,6 +134,7 @@ function projectBundle(root, v) {
     edits: readJsonSafe(v.editsPath, null),
     feedback: readJsonSafe(v.feedbackPath, { video: v.id, items: [] }),
     styles: C.listStyles(root),
+    fonts: FONT_LIST.map((f) => ({ id: f.id, family: f.family, label: f.label, file: f.file, langs: f.langs, have: hasFont(root, f) })),
     platforms: Object.fromEntries(C.listPlatforms().map((p) => [p.id, p])),
     siblings: [...videos.values()].filter((o) => o.date === v.date).map((o) => videoSummary(videos, o)),
   };
@@ -201,6 +205,44 @@ function saveEdits(root, v, body) {
   return next;
 }
 
+// ---------- 내 스타일로 저장 ----------
+
+const MAX_STYLE_NAME = 30;
+const MAX_OWN_STYLES = 99;
+
+// 지금 스타일 + 고친 글자 모양을 작업 폴더 styles/my-N/style.json으로. 기존 스타일은 건드리지 않는다.
+function saveOwnStyle(root, body) {
+  const name = typeof body.name === 'string' ? body.name.replace(/[\u0000-\u001f]/g, ' ').trim() : '';
+  if (!name || [...name].length > MAX_STYLE_NAME) throw new HttpError(400, `스타일 이름은 1~${MAX_STYLE_NAME}자로 적어 주세요.`);
+  if (typeof body.base !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(body.base)) throw new HttpError(400, '바탕 스타일이 올바르지 않아요.');
+  let look;
+  let base;
+  try {
+    look = validateLook(body.look, (msg) => { throw new C.StudioError(msg); });
+    base = C.loadStyle(root, body.base);
+  } catch (err) {
+    throw new HttpError(400, err.message);
+  }
+  const merged = applyLook(base, look);
+  const dir = path.join(root, 'styles');
+  let n = 1;
+  while (n <= MAX_OWN_STYLES && fs.existsSync(path.join(dir, `my-${n}`))) n += 1;
+  if (n > MAX_OWN_STYLES) throw new HttpError(409, '내 스타일이 너무 많아요. styles 폴더에서 안 쓰는 것을 지워 주세요.');
+  const id = `my-${n}`;
+  const style = { id, name, desc: `${base.name || body.base}에서 글자 모양을 바꿈`, subs: merged.subs, title: merged.title };
+  fs.mkdirSync(path.join(dir, id), { recursive: true });
+  C.writeJsonAtomic(path.join(dir, id, 'style.json'), style);
+  return { id, styles: C.listStyles(root) };
+}
+
+// 미리보기용 글꼴 파일(목록에 있는 것만, 작업 폴더 fonts/에서).
+function sendFont(req, res, root, file) {
+  const f = FONT_LIST.find((x) => x.file === file);
+  if (!f || !hasFont(root, f)) throw new HttpError(404, '글꼴이 없어요.');
+  const type = file.endsWith('.otf') ? 'font/otf' : 'font/ttf';
+  return sendFileRange(req, res, path.join(root, 'fonts', f.file), type);
+}
+
 // ---------- 응답 ----------
 
 function sendJson(res, status, envelope) {
@@ -218,10 +260,12 @@ function sendStatic(req, res, pathname) {
   res.end(req.method === 'HEAD' ? undefined : buf);
 }
 
-// 컷 계산 코드를 페이지에서도 같이 쓰게 감싸서 보낸다.
-function sendCutsLib(req, res) {
-  const src = fs.readFileSync(path.join(__dirname, 'lib', 'cuts.cjs'), 'utf8');
-  const body = Buffer.from(`(function(){var module={exports:{}};\n${src}\nwindow.Cuts=module.exports;})();\n`);
+// 컷 계산·글자 모양 코드를 페이지에서도 같이 쓰게 감싸서 보낸다(서버와 같은 규칙).
+const PAGE_LIBS = { '/cuts.js': ['cuts.cjs', 'Cuts'], '/look.js': ['look.cjs', 'Look'], '/text.js': ['text.cjs', 'Text'] };
+function sendLib(req, res, pathname) {
+  const [file, global] = PAGE_LIBS[pathname];
+  const src = fs.readFileSync(path.join(__dirname, 'lib', file), 'utf8');
+  const body = Buffer.from(`(function(){var module={exports:{}};\n${src}\nwindow.${global}=module.exports;})();\n`);
   res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Content-Length': body.length });
   res.end(req.method === 'HEAD' ? undefined : body);
 }
@@ -311,7 +355,7 @@ async function route(req, res, root, url) {
   const q = (k) => url.searchParams.get(k);
   const p = url.pathname;
   if (STATIC[p] && isRead) return sendStatic(req, res, p);
-  if (p === '/cuts.js' && isRead) return sendCutsLib(req, res);
+  if (PAGE_LIBS[p] && isRead) return sendLib(req, res, p);
   if (p === '/favicon.ico') {
     res.writeHead(204);
     return res.end();
@@ -334,6 +378,8 @@ async function route(req, res, root, url) {
     if (isRead) return sendData(res, 200, { edits: readJsonSafe(v.editsPath, null) });
     if (req.method === 'POST') return sendData(res, 200, { edits: saveEdits(root, v, await readJsonBody(req)) });
   }
+  if (p.startsWith('/fonts/') && isRead) return sendFont(req, res, root, decodeURIComponent(p.slice('/fonts/'.length)));
+  if (p === '/api/styles' && req.method === 'POST') return sendData(res, 201, saveOwnStyle(root, await readJsonBody(req)));
   if (p === '/api/feedback') {
     const v = findVideo(root, q('video'));
     if (isRead) return sendData(res, 200, readJsonSafe(v.feedbackPath, { video: v.id, items: [] }));

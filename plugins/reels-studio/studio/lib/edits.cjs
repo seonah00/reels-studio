@@ -1,6 +1,7 @@
 'use strict';
 // edits.json 형식 검사(서버 저장 전·apply 읽을 때 같은 규칙). 모르는 칸은 버리고 아는 칸만 돌려준다.
 const { StudioError } = require('./common.cjs');
+const { validateLook } = require('./look.cjs');
 
 const MAX_ITEMS = 2000;
 const MAX_TEXT = 300;
@@ -78,6 +79,8 @@ function validateEdits(raw) {
     })(),
     subsPosition: pos(raw.subsPosition ?? 'bottom', 'subsPosition'),
     style: raw.style == null ? null : id(raw.style, 'style'),
+    // 글자 모양(글꼴·크기·색·외곽선·상자). 스타일 위에 덮어쓴다.
+    look: validateLook(raw.look, fail),
     hook: null,
     request: null,
   };

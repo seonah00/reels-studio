@@ -100,3 +100,12 @@ test('hook keeps line breaks written by Claude and wraps each line', () => {
   assert.deepEqual(wrapText('콘텐츠 기획\n4주치를 한 번에', 20), ['콘텐츠 기획', '4주치를 한 번에']);
   assert.deepEqual(wrapText('아주 긴 첫 줄은 다시 나눠요\n둘째', 8), ['아주 긴 첫', '줄은 다시', '나눠요', '둘째']);
 });
+
+test('look edits are carried into the next project and reported', () => {
+  const edits = validateEdits({ look: { subs: { font: 'jua', color: '#FFCC00' } } });
+  const { project, report } = applyEdits(BASE, edits, { name: 'xhs_v2' });
+  assert.deepEqual(project.look, { subs: { font: 'jua', color: '#FFCC00' } });
+  assert.ok(report.some((r) => r.includes('글자 모양')));
+  const same = applyEdits({ ...BASE, look: project.look }, validateEdits({ look: project.look }), { name: 'xhs_v3' });
+  assert.ok(!same.report.some((r) => r.includes('글자 모양')));
+});

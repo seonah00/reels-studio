@@ -48,7 +48,7 @@ async function api(path, body) {
 
 const S = {
   list: [], platforms: {}, B: null, words: {}, wordIndex: new Map(),
-  base: null, edits: null, memos: [], styles: [], hooks: null,
+  base: null, edits: null, memos: [], styles: [], fonts: [], hooks: null, lookPart: 'subs', lookLive: false,
   mode: 'orig', t: 0, playing: false, undo: [], redo: [], sel: [], tab: 'cuts', filter: 'all',
   delMode: 'dbl', capPreview: true, addSeq: 0, seenVersions: new Set(),
   src: { clip: null, in: null, out: null, after: null },
@@ -62,6 +62,22 @@ const isReadonly = () => !S.base || !V().latest;
 const allWords = () => Object.values(S.words).flat();
 const wordById = (id) => S.wordIndex.get(id);
 const styleById = (id) => S.styles.find((s) => s.id === id) || S.styles[0] || { id, name: id, subs: {}, title: {} };
+// 지금 스타일 + 고친 글자 모양(렌더와 같은 계산: look.cjs).
+const effStyle = (id, withLook = true) => Look.applyLook(styleById(id), withLook ? E()?.look : null);
+const fontInfo = (fid) => S.fonts.find((f) => f.id === fid) || null;
+// 미리보기 글꼴: 고른 글꼴이 이 언어를 못 쓰면 렌더처럼 플랫폼 기본 글꼴.
+function fontCss(fid) {
+  const f = fontInfo(fid);
+  const family = f && f.langs.includes(P().lang) ? f.family : P().font || 'Noto Sans KR';
+  return `"${family}", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`;
+}
+// 작업 폴더에 있는 글꼴을 페이지에서도 쓰게 한다.
+function loadFontFaces() {
+  const css = S.fonts.filter((f) => f.have).map((f) => `@font-face{font-family:"${f.family}";src:url("/fonts/${encodeURIComponent(f.file)}");font-display:swap}`).join('\n');
+  let el = document.getElementById('font-faces');
+  if (!el) { el = document.createElement('style'); el.id = 'font-faces'; document.head.append(el); }
+  el.textContent = css;
+}
 const clipIds = () => Object.keys(S.B.sources || {});
 
 // 받아쓴 낱말에 id를 붙이고, 0.6초 넘는 쉼은 "(쉼)" 낱말로 끼워 넣는다(뺄 수 있게).
@@ -88,7 +104,7 @@ function captionsFromProject(p) {
 // 저장된 edits.json을 화면 상태로(아직 반영 안 된 것만).
 function editsFromSaved(saved, base) {
   const e = {
-    removeWords: [], removeCuts: [], addCuts: [], order: null, subsPosition: base.subsPosition, style: base.style,
+    removeWords: [], removeCuts: [], addCuts: [], order: null, subsPosition: base.subsPosition, style: base.style, look: clone(base.look),
     hook: clone(base.hook), captions: clone(base.captions),
   };
   if (!saved || saved.request?.done) return e;
@@ -108,6 +124,7 @@ function editsFromSaved(saved, base) {
   if (Array.isArray(saved.order) && saved.order.length) e.order = saved.order;
   if (saved.subsPosition) e.subsPosition = saved.subsPosition;
   if (saved.style) e.style = saved.style;
+  if ('look' in saved) e.look = saved.look || null;
   if (saved.hook) e.hook = { text: saved.hook.text, ko: saved.hook.ko || '', until: saved.hook.until };
   return e;
 }
@@ -217,12 +234,22 @@ function changedCaptions() {
   });
 }
 const hookChanged = () => E().hook.text !== S.base.hook.text || E().hook.until !== S.base.hook.until;
+const lookChanged = () => JSON.stringify(E().look || null) !== JSON.stringify(S.base.look || null);
+function lookSummary() {
+  const lk = E().look || {};
+  const part = (x, label) => {
+    if (!x) return null;
+    const bits = [x.font && fontInfo(x.font)?.label.split(' · ')[0], x.size && `${x.size}px`, x.color, x.box && '상자'].filter(Boolean);
+    return bits.length ? `${label} ${bits.join(' ')}` : `${label} 바꿈`;
+  };
+  return [part(lk.subs, '자막'), part(lk.title, '후킹')].filter(Boolean).join(' · ') || '스타일대로';
+}
 
 function changeCount() {
   if (!S.base) return 0;
   const e = E();
   return e.removeWords.length + e.removeCuts.length + e.addCuts.length + changedCaptions().length + (orderChanged() ? 1 : 0)
-    + (hookChanged() ? 1 : 0) + (e.style !== S.base.style ? 1 : 0) + (e.subsPosition !== S.base.subsPosition ? 1 : 0);
+    + (hookChanged() ? 1 : 0) + (e.style !== S.base.style ? 1 : 0) + (e.subsPosition !== S.base.subsPosition ? 1 : 0) + (lookChanged() ? 1 : 0);
 }
 
 // ---------- 저장 ----------
@@ -240,6 +267,7 @@ function editsJson(withRequest = false) {
     })),
     subsPosition: e.subsPosition,
     style: e.style,
+    look: e.look || null,
     hook: { text: e.hook.text, ko: e.hook.ko || '', until: e.hook.until, from: S.base.hook.text, done: false },
     request: withRequest ? { at: new Date().toISOString(), done: false, doneIn: null } : null,
   };
@@ -307,18 +335,32 @@ const vid = () => $('vid');
 const pv = () => $('pv');
 const proxyUrl = (clip) => `/proxy?video=${encodeURIComponent(V().id)}&clip=${clip}`;
 
-function capStyle(el, styleId, pos, scale = 1) {
-  const st = styleById(styleId).subs || {};
+function capStyle(el, styleId, pos, scale = 1, withLook = true) {
+  const st = effStyle(styleId, withLook).subs || {};
   const plat = P();
   const bottomY = (1920 - (plat.safe?.bottom || 380) - 30) / 1920;
   const y = pos === 'top' || pos === 'middle' ? POS_Y[pos] : bottomY;
   const px = (n) => `${((n || 0) / 1080) * 100 * scale}cqw`;
   Object.assign(el.style, {
     top: `${y * 100}%`, transform: pos === 'middle' ? 'translateY(-50%)' : pos === 'top' ? 'none' : 'translateY(-100%)',
-    color: st.color || '#fff', fontWeight: st.weight || 800, fontSize: px(st.size || 62), lineHeight: 1.25,
-    WebkitTextStroke: st.stroke?.width ? `${px(st.stroke.width * 2)} ${st.stroke.color}` : '0', paintOrder: 'stroke fill',
-    textShadow: st.shadow ? `0 ${px(st.shadow)} ${px(st.shadow * 3)} rgba(0,0,0,.6)` : 'none',
+    color: st.color || '#fff', fontWeight: st.weight || 800, fontSize: px(st.size || 62), lineHeight: 1.25, fontFamily: fontCss(st.font),
   });
+  paintText(el, st, px);
+}
+
+// 외곽선·그림자 또는 자막 상자(렌더의 BorderStyle 3과 같은 모양).
+function paintText(el, st, px) {
+  el.classList.toggle('boxed', !!st.box);
+  el.style.setProperty('--box', st.boxColor || '#000');
+  el.style.WebkitTextStroke = !st.box && st.stroke?.width ? `${px(st.stroke.width * 2)} ${st.stroke.color}` : '0';
+  el.style.paintOrder = 'stroke fill';
+  el.style.textShadow = !st.box && st.shadow ? `0 ${px(st.shadow)} ${px(st.shadow * 3)} rgba(0,0,0,.6)` : 'none';
+}
+
+// 글자를 상자용 span에 담는다. maxChars를 주면 렌더(text.cjs)와 같은 자리에서 줄을 나눈다.
+function setCapText(el, text, maxChars = 0) {
+  const lines = maxChars ? Text.wrapText(text, maxChars) : [text];
+  el.replaceChildren(h('span', {}, ...lines.flatMap((l, i) => (i ? [h('br'), l] : [l]))));
 }
 
 const LINE_H = 120;
@@ -331,13 +373,12 @@ function hookClash(pos) {
 }
 
 function hookStyle(el, styleId) {
-  const st = styleById(styleId).title || {};
+  const st = effStyle(styleId).title || {};
   const px = (n) => `${((n || 0) / 1080) * 100}cqw`;
   Object.assign(el.style, {
-    top: `${(st.y || 0.2) * 100}%`, color: st.color || '#fff', fontWeight: st.weight || 900, fontSize: px(st.size || 104),
-    WebkitTextStroke: st.stroke?.width ? `${px(st.stroke.width * 2)} ${st.stroke.color}` : '0', paintOrder: 'stroke fill',
-    textShadow: st.shadow ? `0 ${px(st.shadow)} ${px(st.shadow * 3)} rgba(0,0,0,.6)` : 'none',
+    top: `${(st.y || 0.2) * 100}%`, color: st.color || '#fff', fontWeight: st.weight || 900, fontSize: px(st.size || 104), fontFamily: fontCss(st.font),
   });
+  paintText(el, st, px);
 }
 
 // "고친 대로": 미리보기 파일을 컷마다 갈아 끼우며 재생한다.
@@ -384,12 +425,12 @@ function renderPlayer() {
     const hookOn = S.capPreview && E().hook.text && S.t < E().hook.until;
     // 렌더(ass.cjs)와 같은 규칙: 후킹 문구와 같은 높이의 자막은 후킹이 끝난 뒤에.
     if (c && !(hookOn && hookClash(c.pos || E().subsPosition))) {
-      capEl.textContent = c.text;
+      setCapText(capEl, c.text, P().maxChars || 14);
       capStyle(capEl, E().style, c.pos || E().subsPosition);
       capEl.hidden = false;
     }
     if (hookOn) {
-      hookEl.textContent = E().hook.text;
+      setCapText(hookEl, E().hook.text, Text.hookChars(P().maxChars || 14));
       hookStyle(hookEl, E().style);
       hookEl.hidden = false;
     }
@@ -545,6 +586,7 @@ function summaryList() {
     e.subsPosition !== S.base.subsPosition && `자막 기본 위치: ${{ top: '위', middle: '가운데', bottom: '아래' }[e.subsPosition]}`,
     hookChanged() && `후킹 문구: "${e.hook.text}" (${e.hook.until}초)`,
     e.style !== S.base.style && `스타일: ${styleById(e.style).name}`,
+    lookChanged() && `글자 모양: ${lookSummary()}`,
     open && `반영 안 된 메모 ${open}개(Claude가 함께 반영)${S.memos.some((m) => !m.done && m.cut) ? ' · 컷 이름이 붙은 메모는 그 컷을 고쳐요' : ''}`,
   ].filter(Boolean);
   return h('ul', {}, items.map((x) => h('li', {}, x)));
@@ -820,6 +862,8 @@ async function openVideo(id) {
   S.B = B;
   S.platforms = B.platforms;
   S.styles = B.styles;
+  S.fonts = B.fonts || [];
+  loadFontFaces();
   S.hooks = B.hooks;
   S.memos = B.feedback.items || [];
   S.words = buildWords(B.words);
@@ -832,7 +876,7 @@ async function openVideo(id) {
   S.seenVersions = new Set(B.siblings.map((v) => v.id));
   if (B.project) {
     const p = B.project;
-    S.base = { cuts: p.cuts, captions: captionsFromProject(p), style: p.style || 'basic', subsPosition: p.subs?.position || 'bottom', hook: { text: p.hook?.text || '', ko: p.hook?.ko || '', until: p.hook?.until ?? 2 } };
+    S.base = { cuts: p.cuts, captions: captionsFromProject(p), style: p.style || 'basic', subsPosition: p.subs?.position || 'bottom', hook: { text: p.hook?.text || '', ko: p.hook?.ko || '', until: p.hook?.until ?? 2 }, look: p.look || null };
     S.edits = editsFromSaved(B.edits, S.base);
     S.src = { clip: clipIds()[0], in: null, out: null, after: S.base.cuts[S.base.cuts.length - 1]?.name };
   } else {

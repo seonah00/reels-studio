@@ -443,8 +443,9 @@ function renderCapsTab(el) {
 // ---------- 스타일 ----------
 
 function stylePreview(st) {
-  const cap = h('div', { class: 'cap' }, P().lang === 'zh' ? '今天选的防晒' : P().lang === 'en' ? 'My pick today' : '오늘 고른 선크림');
-  capStyle(cap, st.id, 'bottom', 1.6);
+  const cap = h('div', { class: 'cap' });
+  setCapText(cap, P().lang === 'zh' ? '今天选的防晒' : P().lang === 'en' ? 'My pick today' : '오늘 고른 선크림');
+  capStyle(cap, st.id, 'bottom', 1.6, false);
   return h('div', { class: 'pv' }, cap);
 }
 
@@ -457,18 +458,121 @@ function renderStyleTab(el) {
         onclick: () => { if (E().style !== st.id) commit((e) => { e.style = st.id; }); } },
         stylePreview(st), h('b', {}, st.name), h('small', {}, st.desc))),
       h('button', { class: 'style-card new-style', onclick: openRefModal }, '+ 레퍼런스로 새 스타일')),
+    lookPanel(),
   );
+}
+
+// ---------- 글자 모양: 글꼴·크기·색·외곽선·상자 ----------
+
+const SWATCHES = ['#FFFFFF', '#000000', '#FFE600', '#FFF4A3', '#FF5A5F', '#FF8FB1', '#7CC8FF', '#3DDC84'];
+const LOOK_PARTS = { subs: '자막', title: '후킹 문구' };
+
+// 슬라이더를 끄는 동안은 되돌리기 한 번으로 묶는다(끄기 시작할 때 한 번만 저장).
+function setLook(part, patch, live = false) {
+  if (isReadonly()) { commit(() => {}); return; }
+  if (!S.lookLive) S.undo.push(JSON.stringify(E()));
+  S.lookLive = live;
+  S.redo = [];
+  const lk = clone(E().look || {});
+  const next = { ...(lk[part] || {}), ...patch };
+  Object.keys(next).forEach((k) => { if (next[k] == null) delete next[k]; });
+  lk[part] = next;
+  if (!Object.keys(lk[part]).length) delete lk[part];
+  E().look = Object.keys(lk).length ? lk : null;
+  scheduleSave();
+  renderPlayer();
+  renderTopbar();
+  if (!live) {
+    document.activeElement?.blur?.();
+    renderTabs();
+  }
+}
+
+function swatchRow(current, onPick) {
+  const picker = h('input', { type: 'color', value: current || '#ffffff', title: '다른 색', 'aria-label': '다른 색 고르기', onchange: (ev) => onPick(ev.target.value.toUpperCase()) });
+  return h('div', { class: 'swatches' },
+    ...SWATCHES.map((c) => h('button', { class: `sw-dot ${current === c ? 'on' : ''}`, title: c, 'aria-label': c, style: { background: c }, onclick: () => onPick(c) })),
+    picker);
+}
+
+function lookSlider(label, value, [lo, hi], onLive) {
+  const out = h('b', {}, String(value));
+  const input = h('input', { type: 'range', min: lo, max: hi, step: 1, value, 'aria-label': label,
+    oninput: (ev) => { out.textContent = ev.target.value; onLive(+ev.target.value, true); },
+    onchange: (ev) => { onLive(+ev.target.value, false); } });
+  return h('label', { class: 'look-row' }, h('span', {}, label), input, out);
+}
+
+function lookPanel() {
+  const part = S.lookPart;
+  const st = effStyle(E().style)[part];
+  const fonts = S.fonts.filter((f) => f.langs.includes(P().lang));
+  const lim = Look.LIMITS;
+  const changed = !!E().look;
+  return h('section', { class: 'look-panel' },
+    h('div', { class: 'tab-head' }, h('h2', {}, '글자 모양'),
+      h('div', { class: 'seg mini' }, ...Object.entries(LOOK_PARTS).map(([k, label]) =>
+        h('button', { class: part === k ? 'on' : '', onclick: () => { S.lookPart = k; renderTabs(); } }, label)))),
+    h('p', { class: 'hint' }, `고른 스타일 위에 덮어써요. [고친 대로]에서 바로 보이고, 다시 렌더하면 영상에 들어가요.${part === 'title' ? ' 후킹 문구는 첫 화면에 보일 때만 미리보기에 나와요.' : ''}`),
+    h('h3', { class: 'look-h' }, '글꼴'),
+    h('div', { class: 'font-list' }, ...fonts.map((f) => h('button', { class: `font-opt ${st.font === f.id || (!st.font && f.family === P().font) ? 'on' : ''}`,
+      onclick: () => setLook(part, { font: f.family === P().font ? null : f.id }) },
+      h('span', { class: 'font-sample', style: { fontFamily: fontCss(f.id) } }, P().lang === 'zh' ? '今天选的' : '오늘 고른 Aa'),
+      h('small', {}, f.label, f.have ? '' : ' · 렌더할 때 받아요')))),
+    lookSlider('크기', st.size || 60, lim[part].size, (v, live) => setLook(part, { size: v }, live)),
+    h('h3', { class: 'look-h' }, '글자 색'),
+    swatchRow(st.color, (c) => setLook(part, { color: c })),
+    h('h3', { class: 'look-h' }, '자막 상자'),
+    h('div', { class: 'src-row' },
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!st.box, onchange: (ev) => setLook(part, { box: ev.target.checked }) }), ' 글자 뒤에 색 상자'),
+      h('span', { class: 'hint' }, '켜면 외곽선 대신 상자가 생겨요')),
+    st.box ? swatchRow(st.boxColor, (c) => setLook(part, { boxColor: c })) : null,
+    st.box ? null : h('h3', { class: 'look-h' }, '외곽선'),
+    st.box ? null : lookSlider('굵기', st.stroke?.width ?? 0, lim.strokeWidth, (v, live) => setLook(part, { strokeWidth: v }, live)),
+    st.box ? null : swatchRow(st.stroke?.color, (c) => setLook(part, { strokeColor: c })),
+    st.box ? null : lookSlider('그림자', st.shadow ?? 0, lim.shadow, (v, live) => setLook(part, { shadow: v }, live)),
+    h('div', { class: 'src-row look-foot' },
+      h('button', { class: 'ghost small', disabled: !changed, onclick: () => commit((e) => { e.look = null; }) }, '스타일대로 되돌리기'),
+      h('span', { class: 'grow' }),
+      h('button', { class: 'dark', disabled: !changed, onclick: openSaveStyleModal }, '내 스타일로 저장')),
+  );
+}
+
+function openSaveStyleModal() {
+  const input = h('input', { type: 'text', maxlength: 30, placeholder: '예: 노랑 상자 자막', 'aria-label': '스타일 이름' });
+  async function save() {
+    const name = input.value.trim();
+    if (!name) { input.focus(); return; }
+    try {
+      const res = await api('/api/styles', { name, base: E().style, look: E().look });
+      S.styles = res.styles;
+      closeModal();
+      commit((e) => { e.style = res.id; e.look = null; });
+      toast(`"${name}" 스타일로 저장했어요. 다른 영상에서도 고를 수 있어요.`);
+    } catch (err) {
+      toast(`저장하지 못했어요: ${err.message}`);
+    }
+  }
+  input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); save(); } });
+  openModal(
+    h('h2', {}, '내 스타일로 저장'),
+    h('p', { class: 'hint' }, `지금 스타일(${styleById(E().style).name})에 고친 글자 모양을 더해 새 스타일로 저장해요. 작업 폴더 styles 폴더에 들어가고, 다음 영상부터 스타일 목록에서 바로 고를 수 있어요.`),
+    input,
+    h('div', { class: 'foot' }, h('button', { class: 'ghost', onclick: closeModal }, '닫기'), h('button', { class: 'dark', onclick: save }, '저장')),
+  );
+  setTimeout(() => input.focus(), 0);
 }
 
 function openRefModal() {
   openModal(
     h('h2', {}, '레퍼런스로 새 스타일 만들기'),
     h('ol', {},
-      h('li', {}, '마음에 드는 레퍼런스 영상을 작업 폴더 ', h('code', {}, 'styles/_ref/'), '에 넣어요'),
-      h('li', {}, 'Claude에게 아래 문장을 보내요'),
+      h('li', {}, 'Claude Code 창에 레퍼런스 영상 파일을 끌어다 놓아요(캡처 사진을 붙여 넣어도 돼요)'),
+      h('li', {}, '같은 메시지에 아래 문장을 같이 보내요. 파일은 Claude가 작업 폴더에 복사해 둬요'),
       h('li', {}, 'Claude가 자막·제목·컷 리듬을 표로 보여 주면 확인해요'),
       h('li', {}, '내 영상으로 만든 미리보기를 보고 이름을 붙여 저장해요. 저장하면 여기 목록에 떠요')),
     sayBox(SAY.style),
+    h('p', { class: 'hint' }, '인스타·틱톡 링크만으로는 안 돼요. 영상을 저장하거나 화면 녹화한 파일을 넣어 주세요. 글꼴·크기·색만 바꾸고 싶으면 아래 "글자 모양"에서 바로 고쳐도 돼요.'),
     h('p', { class: 'hint' }, '레퍼런스는 구조와 모양만 본떠요. 레퍼런스 영상·캡처·문구는 스타일에 들어가지 않고 내 컴퓨터에만 남아요.'),
     h('div', { class: 'foot' }, h('button', { class: 'ghost', onclick: closeModal }, '닫기')),
   );

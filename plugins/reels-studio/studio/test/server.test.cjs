@@ -100,6 +100,31 @@ test('video list counts edits still waiting', () => withServer(async ({ base }) 
   assert.equal(data.videos.find((v) => v.id === decodeURIComponent(V2)).editing, 2);
 }));
 
+test('saves the current look as a new own style without touching others', () => withServer(async ({ root, base }) => {
+  const res = await post(base, '/api/styles', { name: '노랑 상자', base: 'basic', look: { subs: { box: true, boxColor: '#FFE600', color: '#000000' } } });
+  assert.equal(res.status, 201);
+  const { data } = await res.json();
+  assert.equal(data.id, 'my-1');
+  const saved = JSON.parse(fs.readFileSync(path.join(root, 'styles', 'my-1', 'style.json'), 'utf8'));
+  assert.equal(saved.subs.box, true);
+  assert.equal(saved.name, '노랑 상자');
+  assert.ok(data.styles.some((s) => s.id === 'my-1'));
+  assert.equal((await post(base, '/api/styles', { name: '', base: 'basic' })).status, 400);
+  assert.equal((await post(base, '/api/styles', { name: 'x', base: 'basic', look: { subs: { size: 999 } } })).status, 400);
+}));
+
+test('project bundle lists fonts and only serves listed, present font files', () => withServer(async ({ root, base }) => {
+  const { data } = await (await fetch(`${base}/api/project?video=${V2}`)).json();
+  assert.ok(data.fonts.some((f) => f.id === 'jua' && f.have === false));
+  assert.equal((await fetch(`${base}/fonts/Jua-Regular.ttf`)).status, 404);
+  fs.mkdirSync(path.join(root, 'fonts'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'fonts', 'Jua-Regular.ttf'), Buffer.alloc(400_000, 1));
+  const ok = await fetch(`${base}/fonts/Jua-Regular.ttf`);
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers.get('content-type'), 'font/ttf');
+  assert.equal((await fetch(`${base}/fonts/${encodeURIComponent('../secret.ttf')}`)).status, 404);
+}));
+
 test('video supports range requests and unknown paths 404', () => withServer(async ({ base }) => {
   const res = await fetch(`${base}/video?path=${V2}`, { headers: { Range: 'bytes=0-99' } });
   assert.equal(res.status, 206);

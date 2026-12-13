@@ -1,6 +1,6 @@
 {
   "name": "reels-studio",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "description": "세로 영상(릴스·틱톡·샤오홍슈·더우인) 편집 스튜디오: Claude가 1차 편집, 스튜디오에서 고치고, Claude가 다시 렌더.",
   "keywords": [
     "video",

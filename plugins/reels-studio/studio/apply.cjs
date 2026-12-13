@@ -80,6 +80,8 @@ function applyEdits(base, edits, { wordsOf = () => [], name }) {
   if (edits.hook && (edits.hook.text !== base.hook?.text || edits.hook.until !== base.hook?.until)) report.push('후킹 문구 바꿈');
   const style = edits.style || base.style;
   if (style !== base.style) report.push(`스타일 ${base.style} → ${style}`);
+  const look = edits.look === undefined ? base.look || null : edits.look;
+  if (JSON.stringify(look || null) !== JSON.stringify(base.look || null)) report.push(look ? '글자 모양 바꿈(글꼴·크기·색 등)' : '글자 모양 스타일대로 되돌림');
   const position = edits.subsPosition || base.subs?.position || 'bottom';
   if (position !== (base.subs?.position || 'bottom')) report.push(`자막 기본 위치 ${position}`);
 
@@ -88,6 +90,7 @@ function applyEdits(base, edits, { wordsOf = () => [], name }) {
     ...rest,
     name,
     style,
+    look,
     cuts,
     subs: { position, items },
     hook,

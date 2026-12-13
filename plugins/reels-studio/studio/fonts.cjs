@@ -1,20 +1,31 @@
 'use strict';
-// 기본 글꼴 받기: Noto Sans KR·SC Bold(SIL Open Font License 1.1). 작업 폴더 fonts/에 넣는다.
+// 자막 글꼴 받기(모두 SIL Open Font License 1.1). 작업 폴더 fonts/에 넣는다.
 // 두 운영체제가 같은 글꼴로 자막을 그리게 하려고 시스템 글꼴 대신 이 파일을 쓴다.
+// 기본 글꼴(Noto Sans KR·SC)은 꼭 받고, 스튜디오 "글자 모양"에서 고르는 글꼴은 받을 수 있는 만큼 받는다.
 // 실행: node fonts.cjs <작업 폴더> [--check]
 const fs = require('node:fs');
 const path = require('node:path');
 
-const BASE = 'https://github.com/notofonts/noto-cjk/raw/main/Sans/SubsetOTF';
-const FONTS = [
-  { file: 'NotoSansKR-Bold.otf', family: 'Noto Sans KR', url: `${BASE}/KR/NotoSansKR-Bold.otf`, minBytes: 1_000_000 },
-  { file: 'NotoSansSC-Bold.otf', family: 'Noto Sans SC', url: `${BASE}/SC/NotoSansSC-Bold.otf`, minBytes: 1_000_000 },
-];
-const LICENSE = { file: 'OFL-Noto-CJK.txt', url: 'https://github.com/notofonts/noto-cjk/raw/main/Sans/LICENSE' };
+const { FONT_LIST } = require('./lib/look.cjs');
 
-function missingFonts(root) {
+const FONTS = FONT_LIST.filter((f) => f.required);
+const EXTRA = FONT_LIST.filter((f) => !f.required);
+const LICENSES = [
+  { file: 'OFL-Noto-CJK.txt', url: 'https://github.com/notofonts/noto-cjk/raw/main/Sans/LICENSE' },
+  { file: 'OFL-Google-Fonts.txt', url: 'https://github.com/google/fonts/raw/main/ofl/jua/OFL.txt' },
+];
+
+const hasFont = (root, f) => {
+  try {
+    return fs.statSync(path.join(root, 'fonts', f.file)).size >= f.minBytes;
+  } catch {
+    return false;
+  }
+};
+
+function missingFonts(root, list = FONTS) {
   const dir = path.join(root, 'fonts');
-  return FONTS.filter((f) => {
+  return list.filter((f) => {
     try {
       return fs.statSync(path.join(dir, f.file)).size < f.minBytes;
     } catch {
@@ -33,14 +44,23 @@ async function download(url, dest) {
   return buf.length;
 }
 
-async function ensureFonts(root, log = () => {}) {
+// 기본 글꼴은 못 받으면 오류. 고를 수 있는 글꼴은 못 받아도 넘어가고 알려만 준다(only를 주면 그 글꼴만).
+async function ensureFonts(root, log = () => {}, { extra = true, only = null } = {}) {
   const dir = path.join(root, 'fonts');
   fs.mkdirSync(dir, { recursive: true });
-  for (const f of missingFonts(root)) {
-    const n = await download(f.url, path.join(dir, f.file));
-    log(`받음 ${f.file} (${(n / 1e6).toFixed(1)}MB)`);
+  const want = only ? FONT_LIST.filter((f) => only.includes(f.id) || f.required) : extra ? FONT_LIST : FONTS;
+  for (const f of missingFonts(root, want)) {
+    try {
+      const n = await download(f.url, path.join(dir, f.file));
+      log(`받음 ${f.file} (${(n / 1e6).toFixed(1)}MB)`);
+    } catch (err) {
+      if (f.required) throw err;
+      log(`못 받음 ${f.file}: ${err.message} (나중에 다시 받아요)`);
+    }
   }
-  if (!fs.existsSync(path.join(dir, LICENSE.file))) await download(LICENSE.url, path.join(dir, LICENSE.file));
+  for (const l of LICENSES) {
+    if (!fs.existsSync(path.join(dir, l.file))) await download(l.url, path.join(dir, l.file)).catch(() => {});
+  }
   return missingFonts(root).length === 0;
 }
 
@@ -59,4 +79,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { FONTS, missingFonts, ensureFonts };
+module.exports = { FONTS, EXTRA, hasFont, missingFonts, ensureFonts };

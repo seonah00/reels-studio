@@ -1,11 +1,12 @@
 'use strict';
 // project → ASS 자막 파일(1080×1920). 말자막 + 첫 화면 후킹 문구.
 const { placeCaptions } = require('./cuts.cjs');
+const { applyLook, familyFor } = require('./look.cjs');
+const { wrapText, hookChars } = require('./text.cjs');
 
 const W = 1080;
 const H = 1920;
 const TOP_Y = Math.round(H * 0.22);
-const MAX_LINES = 3;
 
 // "#RRGGBB" → ASS "&H00BBGGRR"
 function assColor(hex) {
@@ -27,40 +28,18 @@ function escapeText(s) {
   return String(s).replace(/\\/g, '＼').replace(/\{/g, '｛').replace(/\}/g, '｝').replace(/\r?\n/g, ' ');
 }
 
-// 줄 나누기: 띄어쓰기가 있으면 낱말 단위, 없으면(중국어) 글자 단위.
-// 사람이 넣은 줄바꿈(\n)은 지키고, 각 줄이 길면 그 안에서 다시 나눈다.
-function wrapText(text, maxChars) {
-  const parts = String(text).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-  if (parts.length > 1) return parts.flatMap((p) => wrapLine(p, maxChars));
-  return wrapLine(String(text), maxChars);
-}
-
-function wrapLine(text, maxChars) {
-  const clean = String(text).trim();
-  const len = (s) => [...s].length;
-  if (len(clean) <= maxChars) return [clean];
-  const tokens = /\s/.test(clean) ? clean.split(/\s+/) : [...clean];
-  const joiner = /\s/.test(clean) ? ' ' : '';
-  const lines = [];
-  let cur = '';
-  for (const tok of tokens) {
-    const next = cur ? `${cur}${joiner}${tok}` : tok;
-    if (cur && len(next) > maxChars) {
-      lines.push(cur);
-      cur = tok;
-    } else cur = next;
-  }
-  if (cur) lines.push(cur);
-  if (lines.length <= MAX_LINES) return lines;
-  return [...lines.slice(0, MAX_LINES - 1), lines.slice(MAX_LINES - 1).join(joiner)];
-}
+const BOX_PAD = 14;
 
 function styleLine(name, font, st) {
   const bold = (st.weight || 700) >= 600 ? -1 : 0;
   const stroke = st.stroke || { color: '#000000', width: 0 };
+  // 자막 상자: BorderStyle 3이면 외곽선 색이 상자 색, 외곽선 굵기가 상자 여백이 된다.
+  const border = st.box ? 3 : 1;
+  const outlineColor = st.box ? st.boxColor || '#000000' : stroke.color;
+  const outline = st.box ? BOX_PAD : stroke.width || 0;
   // Format: Name, Fontname, Fontsize, Primary, Secondary, Outline, Back, Bold, Italic, Underline, StrikeOut,
   //         ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-  return `Style: ${name},${font},${st.size || 60},${assColor(st.color)},${assColor(st.color)},${assColor(stroke.color)},&H96000000,${bold},0,0,0,100,100,0,0,1,${stroke.width || 0},${st.shadow || 0},2,160,160,0,1`;
+  return `Style: ${name},${font},${st.size || 60},${assColor(st.color)},${assColor(st.color)},${assColor(outlineColor)},&H96000000,${bold},0,0,0,100,100,0,0,${border},${outline},${st.box ? 0 : st.shadow || 0},2,160,160,0,1`;
 }
 
 // 덩이 위치 → \an·\pos 태그
@@ -79,15 +58,15 @@ function capCenterY(pos, safe) {
   return H - safe.bottom - 30 - LINE_H / 2;
 }
 
-function buildAss({ project, style, platform }) {
-  const font = platform.font || 'Noto Sans KR';
+function buildAss({ project, style: baseStyle, platform }) {
+  const style = applyLook(baseStyle, project.look);
   const maxChars = platform.maxChars || 14;
   const head = [
     '[Script Info]', 'ScriptType: v4.00+', `PlayResX: ${W}`, `PlayResY: ${H}`, 'WrapStyle: 2', 'ScaledBorderAndShadow: yes', '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    styleLine('Sub', font, style.subs || {}),
-    styleLine('Hook', font, style.title || style.subs || {}),
+    styleLine('Sub', familyFor(style.subs.font, platform), style.subs),
+    styleLine('Hook', familyFor(style.title.font, platform), style.title),
     '', '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
   ];
   const events = [];
@@ -96,7 +75,7 @@ function buildAss({ project, style, platform }) {
   const hookY = Math.round(H * ((style.title && style.title.y) || 0.2));
   if (hookOn) {
     const y = hookY;
-    const lines = wrapText(hook.text, Math.max(8, Math.round(maxChars * 0.8))).map(escapeText).join('\\N');
+    const lines = wrapText(hook.text, hookChars(maxChars)).map(escapeText).join('\\N');
     events.push(`Dialogue: 1,${assTime(0)},${assTime(hook.until)},Hook,,0,0,0,,{\\an5\\pos(${W / 2},${y})}${lines}`);
   }
   const defaultPos = project.subs?.position || 'bottom';
