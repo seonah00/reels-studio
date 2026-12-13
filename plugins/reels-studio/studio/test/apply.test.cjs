@@ -109,3 +109,14 @@ test('look edits are carried into the next project and reported', () => {
   const same = applyEdits({ ...BASE, look: project.look }, validateEdits({ look: project.look }), { name: 'xhs_v3' });
   assert.ok(!same.report.some((r) => r.includes('글자 모양')));
 });
+
+test('trimmed cuts keep their name and get the new start and length', () => {
+  const name = BASE.cuts[0].name;
+  const edits = validateEdits({ trimCuts: [{ cut: name, start: BASE.cuts[0].start + 0.3, dur: 1.2 }] });
+  const { project, report } = applyEdits(BASE, edits, { name: 'xhs_v2' });
+  const c = project.cuts.find((x) => x.name === name || x.name.startsWith(`${name}-`));
+  assert.equal(c.dur <= 1.2, true);
+  assert.equal(c.start >= BASE.cuts[0].start + 0.3 - 1e-9, true);
+  assert.ok(report.some((r) => r.includes('컷 길이')));
+  assert.throws(() => validateEdits({ trimCuts: [{ cut: name, start: 0, dur: 0.1 }] }), /너무 짧아요/);
+});

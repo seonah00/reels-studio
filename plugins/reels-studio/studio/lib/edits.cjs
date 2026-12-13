@@ -53,6 +53,12 @@ function validateEdits(raw) {
       if (e <= s) fail(`${n}의 끝이 시작보다 빨라요.`);
       return { ...(x.id ? { id: id(x.id, `${n}.id`) } : {}), clip: id(x.clip, `${n}.clip`), s, e, text: typeof x.text === 'string' ? x.text.slice(0, 80) : '', ...done(x) };
     }),
+    // 컷 길이 바꾸기(원래 있던 컷). 넣은 컷은 addCuts의 start·dur를 바로 고친다.
+    trimCuts: list(raw.trimCuts, 'trimCuts', (x, n) => {
+      const dur = num(x.dur, `${n}.dur`);
+      if (dur < 0.2) fail(`${n}가 너무 짧아요(0.2초 이상).`);
+      return { cut: id(x.cut, `${n}.cut`), start: num(x.start, `${n}.start`), dur, ...done(x) };
+    }),
     removeCuts: list(raw.removeCuts, 'removeCuts', (x, n) => ({ ...(x.id ? { id: id(x.id, `${n}.id`) } : {}), cut: id(x.cut, `${n}.cut`), ...done(x) })),
     addCuts: list(raw.addCuts, 'addCuts', (x, n) => {
       const dur = num(x.dur, `${n}.dur`);

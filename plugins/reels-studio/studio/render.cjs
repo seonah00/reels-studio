@@ -9,6 +9,7 @@ const { totalDuration } = require('./lib/cuts.cjs');
 const { buildAss } = require('./lib/ass.cjs');
 const { fontById } = require('./lib/look.cjs');
 const { hasFont, ensureFonts } = require('./fonts.cjs');
+const { readCustomFonts } = require('./lib/fontfile.cjs');
 
 const VIDEO_CHAIN = 'scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30,format=yuv420p';
 const LOUDNORM = 'loudnorm=I=-14:TP=-1:LRA=11';
@@ -76,7 +77,10 @@ function render(root, projectFile, { force = false, log = () => {} } = {}) {
   }
   const platform = C.loadPlatform(project.platform);
   const style = C.loadStyle(root, project.style || 'basic');
-  const missing = lookFonts(project).filter((f) => !hasFont(root, f));
+  const custom = readCustomFonts(root);
+  const unknown = ['subs', 'title'].map((k) => project.look?.[k]?.font).filter((id) => id && !lookFonts({ look: { subs: { font: id } } }, custom).length);
+  if (unknown.length) throw new C.StudioError(`글꼴을 찾지 못했어요: ${unknown.join(', ')} — 내 글꼴이면 node fonts.cjs "<작업 폴더>" --add <파일> 로 다시 넣어 주세요.`);
+  const missing = lookFonts(project, custom).filter((f) => !hasFont(root, f));
   if (missing.length) throw new C.StudioError(`고른 글꼴이 아직 없어요: ${missing.map((f) => f.family).join(', ')} — node fonts.cjs "<작업 폴더>" 로 받아 주세요.`);
   if (project.needsTranslation) log(`주의: ${project.name}은 아직 번역 전이에요(자막이 한국어로 나와요).`);
 
@@ -85,7 +89,7 @@ function render(root, projectFile, { force = false, log = () => {} } = {}) {
     audioOf[clip] = C.probe(path.join(datePath, project.sources[clip])).hasAudio;
   }
   const assName = `${project.name}.ass`;
-  fs.writeFileSync(path.join(work, assName), buildAss({ project, style, platform }), 'utf8');
+  fs.writeFileSync(path.join(work, assName), buildAss({ project, style, platform, fonts: custom }), 'utf8');
   const fontsRel = path.relative(work, fontsDir).split(path.sep).join('/');
   const tmpOut = path.join(editDir, `${project.name}.rendering.mp4`);
   const args = buildFfmpegArgs({ project, datePath, assName, fontsRel, audioOf, outFile: tmpOut });
@@ -106,9 +110,9 @@ function render(root, projectFile, { force = false, log = () => {} } = {}) {
 }
 
 // 스튜디오에서 고른 글꼴(project.look) 목록.
-function lookFonts(project) {
+function lookFonts(project, extra = []) {
   const ids = ['subs', 'title'].map((k) => project.look?.[k]?.font).filter(Boolean);
-  return [...new Set(ids)].map(fontById).filter(Boolean);
+  return [...new Set(ids)].map((id) => fontById(id, extra)).filter(Boolean);
 }
 
 async function main() {
@@ -117,7 +121,7 @@ async function main() {
   const rootAbs = path.resolve(root);
   const projectFile = path.resolve(root, file);
   // 고른 글꼴이 없으면 먼저 받는다(예전에 준비한 작업 폴더).
-  const need = lookFonts(C.readJson(projectFile)).filter((f) => !hasFont(rootAbs, f));
+  const need = lookFonts(C.readJson(projectFile)).filter((f) => f.url && !hasFont(rootAbs, f));
   if (need.length) await ensureFonts(rootAbs, (m) => console.log(m), { only: need.map((f) => f.id) });
   const res = render(rootAbs, projectFile, { force: process.argv.includes('--force'), log: (m) => console.log(m) });
   console.log(JSON.stringify({ ok: true, ...res }));

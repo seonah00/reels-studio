@@ -12,11 +12,14 @@ const C = require('./lib/common.cjs');
 const { validateEdits } = require('./lib/edits.cjs');
 const { locate } = require('./lib/cuts.cjs');
 const { FONT_LIST, validateLook, applyLook } = require('./lib/look.cjs');
-const { hasFont } = require('./fonts.cjs');
+const { hasFont, ensureFonts } = require('./fonts.cjs');
+const { readCustomFonts, addCustomFont } = require('./lib/fontfile.cjs');
+const os = require('node:os');
 
 const DEFAULT_PORT = 4190;
 const HOST = '127.0.0.1';
 const MAX_BODY_BYTES = 512 * 1024;
+const MAX_FONT_UPLOAD = 60 * 1024 * 1024;
 const MAX_MEMO_CHARS = 2000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const STATIC = {
@@ -102,7 +105,7 @@ function latestOf(videos, v) {
 function pendingEditCount(edits) {
   const n = (k) => (Array.isArray(edits[k]) ? edits[k].length : 0);
   const hookChanged = edits.hook && typeof edits.hook.from === 'string' && edits.hook.from !== edits.hook.text;
-  return n('removeWords') + n('removeCuts') + n('addCuts') + n('captions') + (Array.isArray(edits.order) && edits.order.length ? 1 : 0) + (hookChanged ? 1 : 0);
+  return n('removeWords') + n('removeCuts') + n('addCuts') + n('captions') + n('trimCuts') + (Array.isArray(edits.order) && edits.order.length ? 1 : 0) + (hookChanged ? 1 : 0);
 }
 
 function videoSummary(videos, v) {
@@ -134,7 +137,7 @@ function projectBundle(root, v) {
     edits: readJsonSafe(v.editsPath, null),
     feedback: readJsonSafe(v.feedbackPath, { video: v.id, items: [] }),
     styles: C.listStyles(root),
-    fonts: FONT_LIST.map((f) => ({ id: f.id, family: f.family, label: f.label, file: f.file, langs: f.langs, have: hasFont(root, f) })),
+    fonts: fontList(root),
     platforms: Object.fromEntries(C.listPlatforms().map((p) => [p.id, p])),
     siblings: [...videos.values()].filter((o) => o.date === v.date).map((o) => videoSummary(videos, o)),
   };
@@ -237,7 +240,7 @@ function saveOwnStyle(root, body) {
 
 // 미리보기용 글꼴 파일(목록에 있는 것만, 작업 폴더 fonts/에서).
 function sendFont(req, res, root, file) {
-  const f = FONT_LIST.find((x) => x.file === file);
+  const f = [...FONT_LIST, ...readCustomFonts(root)].find((x) => x.file === file);
   if (!f || !hasFont(root, f)) throw new HttpError(404, '글꼴이 없어요.');
   const type = file.endsWith('.otf') ? 'font/otf' : 'font/ttf';
   return sendFileRange(req, res, path.join(root, 'fonts', f.file), type);
@@ -315,6 +318,55 @@ function proxyPath(v, clip) {
   return path.join(v.datePath, C.WORK_DIR, 'proxy', `${clip}.mp4`);
 }
 
+function readRawBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let received = 0;
+    let tooLarge = false;
+    req.on('data', (chunk) => {
+      received += chunk.length;
+      if (received > limit) tooLarge = true;
+      else chunks.push(chunk);
+    });
+    req.on('error', reject);
+    req.on('end', () => (tooLarge ? reject(new HttpError(413, '파일이 너무 커요(60MB까지).')) : resolve(Buffer.concat(chunks))));
+  });
+}
+
+const fontList = (root) => [...FONT_LIST, ...readCustomFonts(root)].map((f) => ({ id: f.id, family: f.family, label: f.label, file: f.file, langs: f.langs, custom: !!f.custom, have: hasFont(root, f) }));
+
+// 목록 글꼴 중 아직 없는 것을 받아 둔다(글꼴 모양 미리 보기용). 공식 글꼴 주소에서만 받는다.
+let fetchingFonts = null;
+async function fetchListedFonts(root) {
+  if (!fetchingFonts) {
+    const log = [];
+    fetchingFonts = ensureFonts(root, (m) => log.push(m), { extra: true })
+      .then(() => log)
+      .finally(() => { fetchingFonts = null; });
+  }
+  const log = await fetchingFonts;
+  return { fonts: fontList(root), log };
+}
+
+// 페이지에서 고른 글꼴 파일을 받아 작업 폴더 fonts/에 넣는다(내 컴퓨터 안에서만 오간다).
+async function uploadFont(root, req, rawName) {
+  const name = path.basename(decodeURIComponent(rawName || '')).replace(/[^\w.\-가-힣 ]/g, '');
+  if (!/\.(ttf|otf)$/i.test(name)) throw new HttpError(400, '.ttf 또는 .otf 글꼴 파일만 넣을 수 있어요.');
+  const buf = await readRawBody(req, MAX_FONT_UPLOAD);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-font-'));
+  const tmp = path.join(dir, name);
+  try {
+    fs.writeFileSync(tmp, buf);
+    const font = addCustomFont(root, tmp);
+    return { font: { ...font, have: true }, fonts: fontList(root) };
+  } catch (err) {
+    if (err instanceof C.StudioError) throw new HttpError(400, err.message);
+    throw err;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -347,7 +399,10 @@ function assertTrusted(req, pathname, port) {
   if (!isRead && !origin) throw new HttpError(403, '이 페이지에서 보낸 요청만 받아요.');
   const site = req.headers['sec-fetch-site'];
   if (pathname !== '/' && site && !['same-origin', 'none'].includes(site)) throw new HttpError(403, '다른 사이트의 요청은 받지 않아요.');
-  if (!isRead && !/^application\/json\b/i.test(req.headers['content-type'] || '')) throw new HttpError(415, 'JSON 형식으로 보내 주세요.');
+  // 글꼴 올리기만 파일 그대로(octet-stream). 둘 다 다른 사이트에서는 사전 확인 없이 보낼 수 없는 형식이다.
+  const type = req.headers['content-type'] || '';
+  const okType = pathname === '/api/fonts' ? /^application\/octet-stream\b/i.test(type) : /^application\/json\b/i.test(type);
+  if (!isRead && !okType) throw new HttpError(415, pathname === '/api/fonts' ? '글꼴 파일 그대로 보내 주세요.' : 'JSON 형식으로 보내 주세요.');
 }
 
 async function route(req, res, root, url) {
@@ -379,6 +434,8 @@ async function route(req, res, root, url) {
     if (req.method === 'POST') return sendData(res, 200, { edits: saveEdits(root, v, await readJsonBody(req)) });
   }
   if (p.startsWith('/fonts/') && isRead) return sendFont(req, res, root, decodeURIComponent(p.slice('/fonts/'.length)));
+  if (p === '/api/fonts/fetch' && req.method === 'POST') return sendData(res, 200, await fetchListedFonts(root));
+  if (p === '/api/fonts' && req.method === 'POST') return sendData(res, 201, await uploadFont(root, req, url.searchParams.get('name')));
   if (p === '/api/styles' && req.method === 'POST') return sendData(res, 201, saveOwnStyle(root, await readJsonBody(req)));
   if (p === '/api/feedback') {
     const v = findVideo(root, q('video'));

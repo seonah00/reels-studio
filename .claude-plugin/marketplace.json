@@ -9,7 +9,7 @@
       "name": "reels-studio",
       "source": "./plugins/reels-studio",
       "description": "Claude가 1차 편집한 세로 영상을 내 컴퓨터의 편집 스튜디오에서 보고 컷·자막·후킹 문구·스타일을 고친 뒤 다시 렌더해요.",
-      "version": "0.9.3"
+      "version": "0.9.4"
     }
   ]
 }

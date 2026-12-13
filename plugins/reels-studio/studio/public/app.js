@@ -66,9 +66,10 @@ const styleById = (id) => S.styles.find((s) => s.id === id) || S.styles[0] || { 
 const effStyle = (id, withLook = true) => Look.applyLook(styleById(id), withLook ? E()?.look : null);
 const fontInfo = (fid) => S.fonts.find((f) => f.id === fid) || null;
 // 미리보기 글꼴: 고른 글꼴이 이 언어를 못 쓰면 렌더처럼 플랫폼 기본 글꼴.
-function fontCss(fid) {
+// sample: 견본은 이 영상 언어와 상관없이 그 글꼴 그대로 보여 준다.
+function fontCss(fid, sample = false) {
   const f = fontInfo(fid);
-  const family = f && f.langs.includes(P().lang) ? f.family : P().font || 'Noto Sans KR';
+  const family = f && (sample || f.langs.includes(P().lang)) ? f.family : P().font || 'Noto Sans KR';
   return `"${family}", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`;
 }
 // 작업 폴더에 있는 글꼴을 페이지에서도 쓰게 한다.
@@ -104,7 +105,7 @@ function captionsFromProject(p) {
 // 저장된 edits.json을 화면 상태로(아직 반영 안 된 것만).
 function editsFromSaved(saved, base) {
   const e = {
-    removeWords: [], removeCuts: [], addCuts: [], order: null, subsPosition: base.subsPosition, style: base.style, look: clone(base.look),
+    removeWords: [], removeCuts: [], addCuts: [], order: null, trims: {}, subsPosition: base.subsPosition, style: base.style, look: clone(base.look),
     hook: clone(base.hook), captions: clone(base.captions),
   };
   if (!saved || saved.request?.done) return e;
@@ -113,6 +114,7 @@ function editsFromSaved(saved, base) {
     if (w) e.removeWords.push(w.id);
   }
   e.removeCuts = (saved.removeCuts || []).map((r) => r.cut).filter((n) => base.cuts.some((c) => c.name === n));
+  (saved.trimCuts || []).forEach((x) => { if (base.cuts.some((c) => c.name === x.cut)) e.trims[x.cut] = { start: x.start, dur: x.dur }; });
   e.addCuts = (saved.addCuts || []).map((a, i) => ({ name: a.id || `add-${i + 1}`, clip: a.clip, start: a.start, dur: a.dur, after: a.after }));
   S.addSeq = e.addCuts.length;
   for (const c of saved.captions || []) {
@@ -155,7 +157,8 @@ function cutsDefaultOrder() {
   const out = [];
   const placed = new Set();
   S.base.cuts.forEach((c) => {
-    out.push({ ...c, added: false });
+    const tr = E().trims?.[c.name];
+    out.push({ ...c, ...(tr || {}), added: false, trimmed: !!tr });
     E().addCuts.filter((a) => a.after === c.name).forEach((a) => { out.push({ ...a, added: true }); placed.add(a.name); });
   });
   E().addCuts.filter((a) => !placed.has(a.name)).forEach((a) => out.push({ ...a, added: true }));
@@ -249,7 +252,7 @@ function changeCount() {
   if (!S.base) return 0;
   const e = E();
   return e.removeWords.length + e.removeCuts.length + e.addCuts.length + changedCaptions().length + (orderChanged() ? 1 : 0)
-    + (hookChanged() ? 1 : 0) + (e.style !== S.base.style ? 1 : 0) + (e.subsPosition !== S.base.subsPosition ? 1 : 0) + (lookChanged() ? 1 : 0);
+    + Object.keys(e.trims || {}).length + (hookChanged() ? 1 : 0) + (e.style !== S.base.style ? 1 : 0) + (e.subsPosition !== S.base.subsPosition ? 1 : 0) + (lookChanged() ? 1 : 0);
 }
 
 // ---------- 저장 ----------
@@ -261,6 +264,7 @@ function editsJson(withRequest = false) {
     removeCuts: e.removeCuts.map((cut, i) => ({ id: `c${i + 1}`, cut, done: false })),
     addCuts: e.addCuts.map((a) => ({ id: a.name, clip: a.clip, start: a.start, dur: a.dur, after: a.after, done: false })),
     order: orderChanged() ? cutsWithAdded().map((c) => c.name) : null,
+    trimCuts: Object.entries(e.trims || {}).map(([cut, x]) => ({ cut, start: x.start, dur: x.dur, done: false })),
     captions: changedCaptions().map((c) => ({
       id: c.id, clip: c.clip, s: c.s, e: c.e, from: S.base.captions.find((x) => x.id === c.id)?.text ?? null,
       text: c.gone ? null : c.text, ko: c.ko || '', pos: c.pos ?? null, gone: !!c.gone, done: false,
@@ -335,14 +339,21 @@ const vid = () => $('vid');
 const pv = () => $('pv');
 const proxyUrl = (clip) => `/proxy?video=${encodeURIComponent(V().id)}&clip=${clip}`;
 
-function capStyle(el, styleId, pos, scale = 1, withLook = true) {
+// 끌어 옮긴 높이(0~1)를 렌더(ass.cjs clampY)와 같은 안전 영역 안으로.
+function clampY(y) {
+  const safe = P().safe || { top: 220, bottom: 380 };
+  return Math.min((1920 - safe.bottom - 60) / 1920, Math.max((safe.top + 60) / 1920, y));
+}
+
+function capStyle(el, styleId, pos, scale = 1, withLook = true, followY = false) {
   const st = effStyle(styleId, withLook).subs || {};
   const plat = P();
   const bottomY = (1920 - (plat.safe?.bottom || 380) - 30) / 1920;
-  const y = pos === 'top' || pos === 'middle' ? POS_Y[pos] : bottomY;
+  if (followY && st.y != null) pos = 'custom';
+  const y = pos === 'custom' ? clampY(st.y) : pos === 'top' || pos === 'middle' ? POS_Y[pos] : bottomY;
   const px = (n) => `${((n || 0) / 1080) * 100 * scale}cqw`;
   Object.assign(el.style, {
-    top: `${y * 100}%`, transform: pos === 'middle' ? 'translateY(-50%)' : pos === 'top' ? 'none' : 'translateY(-100%)',
+    top: `${y * 100}%`, transform: pos === 'middle' || pos === 'custom' ? 'translateY(-50%)' : pos === 'top' ? 'none' : 'translateY(-100%)',
     color: st.color || '#fff', fontWeight: st.weight || 800, fontSize: px(st.size || 62), lineHeight: 1.25, fontFamily: fontCss(st.font),
   });
   paintText(el, st, px);
@@ -358,17 +369,26 @@ function paintText(el, st, px) {
 }
 
 // 글자를 상자용 span에 담는다. maxChars를 주면 렌더(text.cjs)와 같은 자리에서 줄을 나눈다.
-function setCapText(el, text, maxChars = 0) {
+function setCapText(el, text, maxChars = 0, accent = null) {
   const lines = maxChars ? Text.wrapText(text, maxChars) : [text];
-  el.replaceChildren(h('span', {}, ...lines.flatMap((l, i) => (i ? [h('br'), l] : [l]))));
+  let on = false;
+  const kids = lines.flatMap((l, i) => {
+    const res = Look.splitMarks(l, on);
+    on = res.on;
+    const parts = res.parts.map((p) => (p.hl ? h('em', { class: 'hl', style: { color: accent || '#FFE600' } }, p.text) : p.text));
+    return i ? [h('br'), ...parts] : parts;
+  });
+  el.replaceChildren(h('span', {}, ...kids));
 }
 
 const LINE_H = 120;
 const HOOK_CLEAR = 300;
-function hookClash(pos) {
+function hookClash(pos, followY = false) {
   const safe = P().safe || { top: 220, bottom: 380 };
-  const capY = pos === 'top' ? Math.max(422, safe.top + 40) + LINE_H / 2 : pos === 'middle' ? 960 : 1920 - safe.bottom - 30 - LINE_H / 2;
-  const hookY = 1920 * ((styleById(E().style).title || {}).y || 0.2);
+  const st = effStyle(E().style);
+  const capY = followY && st.subs.y != null ? 1920 * clampY(st.subs.y)
+    : pos === 'top' ? Math.max(422, safe.top + 40) + LINE_H / 2 : pos === 'middle' ? 960 : 1920 - safe.bottom - 30 - LINE_H / 2;
+  const hookY = 1920 * clampY(st.title.y || 0.2);
   return Math.abs(capY - hookY) < HOOK_CLEAR;
 }
 
@@ -376,7 +396,7 @@ function hookStyle(el, styleId) {
   const st = effStyle(styleId).title || {};
   const px = (n) => `${((n || 0) / 1080) * 100}cqw`;
   Object.assign(el.style, {
-    top: `${(st.y || 0.2) * 100}%`, color: st.color || '#fff', fontWeight: st.weight || 900, fontSize: px(st.size || 104), fontFamily: fontCss(st.font),
+    top: `${clampY(st.y || 0.2) * 100}%`, color: st.color || '#fff', fontWeight: st.weight || 900, fontSize: px(st.size || 104), fontFamily: fontCss(st.font),
   });
   paintText(el, st, px);
 }
@@ -424,17 +444,21 @@ function renderPlayer() {
     const c = S.capPreview ? captionAt(g.clip, srcAt(S.t, g)) : null;
     const hookOn = S.capPreview && E().hook.text && S.t < E().hook.until;
     // 렌더(ass.cjs)와 같은 규칙: 후킹 문구와 같은 높이의 자막은 후킹이 끝난 뒤에.
-    if (c && !(hookOn && hookClash(c.pos || E().subsPosition))) {
-      setCapText(capEl, c.text, P().maxChars || 14);
-      capStyle(capEl, E().style, c.pos || E().subsPosition);
+    if (c && !(hookOn && hookClash(c.pos || E().subsPosition, !c.pos))) {
+      setCapText(capEl, c.text, P().maxChars || 14, effStyle(E().style).subs.accent);
+      capStyle(capEl, E().style, c.pos || E().subsPosition, 1, true, !c.pos);
+      capEl.dataset.capId = c.id;
       capEl.hidden = false;
     }
     if (hookOn) {
-      setCapText(hookEl, E().hook.text, Text.hookChars(P().maxChars || 14));
+      setCapText(hookEl, E().hook.text, Text.hookChars(P().maxChars || 14), effStyle(E().style).title.accent);
       hookStyle(hookEl, E().style);
       hookEl.hidden = false;
     }
   }
+  const canDrag = !!S.base && !isReadonly() && S.mode === 'edit';
+  capEl.classList.toggle('drag', canDrag);
+  hookEl.classList.toggle('drag', canDrag);
   const inRemoved = S.base && S.mode === 'orig' && removedRangesOrig().some(([a, b]) => S.t >= a && S.t < b);
   $('removed-flag').hidden = !inRemoved;
   $('time').textContent = `${fmt(S.t)} / ${fmt(S.base ? total(segs) : vid().duration)}`;
@@ -472,9 +496,9 @@ function renderTimeline() {
     if (g.clip !== c.clip) return;
     const a = Math.max(c.s, g.s0);
     const b = Math.min(c.e, g.s1);
-    if (b - a > 0.05) caps.push(block('cap', c.text, g.t0 + a - g.s0, g.t0 + b - g.s0, tot));
+    if (b - a > 0.05) caps.push(block('cap', Look.stripMarks(c.text), g.t0 + a - g.s0, g.t0 + b - g.s0, tot));
   }));
-  if (E().hook.text) caps.unshift(block('hook', `훅: ${E().hook.text}`, 0, Math.min(E().hook.until, tot), tot));
+  if (E().hook.text) caps.unshift(block('hook', `훅: ${Look.stripMarks(E().hook.text)}`, 0, Math.min(E().hook.until, tot), tot));
   $('tl-caps').replaceChildren(...caps);
   // 메모 시간은 렌더된 영상(원래대로) 기준이라 원래대로 보기에서만 점을 찍는다.
   $('tl-memos').replaceChildren(...(S.mode === 'orig' ? S.memos : []).filter((m) => m.time <= tot).map((m) =>
@@ -581,6 +605,7 @@ function summaryList() {
     e.removeCuts.length && `컷 빼기 ${e.removeCuts.length}개 (${e.removeCuts.join(', ')})`,
     e.removeWords.length && `낱말 빼기 ${e.removeWords.length}개`,
     e.addCuts.length && `컷 추가 ${e.addCuts.length}개`,
+    Object.keys(e.trims || {}).length && `컷 길이 바꿈 ${Object.keys(e.trims).join(', ')}`,
     orderChanged() && `컷 순서: ${cutsWithAdded().filter((c) => !e.removeCuts.includes(c.name)).map((c) => c.name).join(' → ')}`,
     changedCaptions().length && `자막 고침 ${changedCaptions().length}곳`,
     e.subsPosition !== S.base.subsPosition && `자막 기본 위치: ${{ top: '위', middle: '가운데', bottom: '아래' }[e.subsPosition]}`,
@@ -691,7 +716,53 @@ function trackSeek(ev) {
   seek(((ev.clientX - r.left) / r.width) * tot);
 }
 
+// ---------- 영상 위에서 자막·후킹 문구 끌어 옮기기 ----------
+
+function startDrag(ev, part) {
+  if (isReadonly() || !S.base || S.mode !== 'edit') return;
+  ev.preventDefault();
+  setPlaying(false);
+  const el = ev.currentTarget;
+  const box = el.parentElement.getBoundingClientRect();
+  const capId = el.dataset.capId;
+  const startY = ev.clientY;
+  let moved = false;
+  let y = null;
+  S.undo.push(JSON.stringify(E()));
+  S.redo = [];
+  S.lookLive = true;
+  $('safe').hidden = false;
+  el.setPointerCapture(ev.pointerId);
+  el.classList.add('dragging');
+  const move = (e) => {
+    if (!moved && Math.abs(e.clientY - startY) < 3) return;
+    if (!moved && part === 'subs' && capId) {
+      // 따로 위치를 정한 자막을 끌면, 그 자막도 기본 높이를 따르게 한다.
+      const c = E().captions.find((x) => x.id === capId);
+      if (c && c.pos) c.pos = null;
+    }
+    moved = true;
+    y = +clampY((e.clientY - box.top) / box.height).toFixed(3);
+    setLook(part, { y }, true);
+  };
+  const up = () => {
+    el.removeEventListener('pointermove', move);
+    el.removeEventListener('pointerup', up);
+    el.removeEventListener('pointercancel', up);
+    el.classList.remove('dragging');
+    $('safe').hidden = !$('safe-toggle').checked;
+    if (!moved) { S.undo.pop(); S.lookLive = false; return; }
+    setLook(part, { y }, false);
+    toast(part === 'subs' ? '자막 높이를 옮겼어요. 따로 위치를 정하지 않은 자막이 모두 이 높이로 나와요.' : '후킹 문구 높이를 옮겼어요.');
+  };
+  el.addEventListener('pointermove', move);
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
+}
+
 function bindEditor() {
+  $('cap').addEventListener('pointerdown', (ev) => startDrag(ev, 'subs'));
+  $('hook').addEventListener('pointerdown', (ev) => startDrag(ev, 'title'));
   $('back').onclick = () => { setPlaying(false); location.hash = ''; };
   $('undo-btn').onclick = () => undo();
   $('redo-btn').onclick = () => redo();

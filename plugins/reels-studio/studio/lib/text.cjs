@@ -13,7 +13,8 @@ function wrapText(text, maxChars) {
 
 function wrapLine(text, maxChars) {
   const clean = String(text).trim();
-  const len = (s) => [...s].length;
+  // 강조 표시 * 는 글자 수에 넣지 않는다.
+  const len = (s) => [...s.replace(/\*/g, '')].length;
   if (len(clean) <= maxChars) return [clean];
   const tokens = /\s/.test(clean) ? clean.split(/\s+/) : [...clean];
   const joiner = /\s/.test(clean) ? ' ' : '';

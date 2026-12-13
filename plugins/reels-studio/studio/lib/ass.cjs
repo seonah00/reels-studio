@@ -1,7 +1,7 @@
 'use strict';
 // project → ASS 자막 파일(1080×1920). 말자막 + 첫 화면 후킹 문구.
 const { placeCaptions } = require('./cuts.cjs');
-const { applyLook, familyFor } = require('./look.cjs');
+const { applyLook, familyFor, splitMarks } = require('./look.cjs');
 const { wrapText, hookChars } = require('./text.cjs');
 
 const W = 1080;
@@ -14,6 +14,9 @@ function assColor(hex) {
   const v = m ? m[1] : 'FFFFFF';
   return `&H00${v.slice(4, 6)}${v.slice(2, 4)}${v.slice(0, 2)}`.toUpperCase();
 }
+
+// 줄 안에서 색 바꾸기: &HBBGGRR&
+const inlineColor = (hex) => `${assColor(hex).replace('&H00', '&H')}&`;
 
 function assTime(t) {
   const cs = Math.max(0, Math.round(t * 100));
@@ -52,43 +55,65 @@ function posTag(pos, safe) {
 // 자막 줄의 대략 가운데 높이(px). 후킹 문구와 겹치는지 볼 때 쓴다.
 const LINE_H = 120;
 const HOOK_CLEAR = 300;
-function capCenterY(pos, safe) {
+// 끌어서 옮긴 높이(0~1)를 안전 영역 안으로.
+function clampY(y, safe) {
+  const lo = (safe.top + 60) / H;
+  const hi = (H - safe.bottom - 60) / H;
+  return Math.min(hi, Math.max(lo, y));
+}
+
+// 줄들 → ASS 글자. *낱말* 은 강조색, 줄이 바뀌어도 강조가 이어진다.
+function markupLines(lines, color, accent) {
+  let on = false;
+  return lines.map((line) => {
+    const res = splitMarks(line, on);
+    on = res.on;
+    return res.parts.map((p) => (p.hl ? `{\\1c${inlineColor(accent)}}${escapeText(p.text)}{\\1c${inlineColor(color)}}` : escapeText(p.text))).join('');
+  }).join('\\N');
+}
+
+function capCenterY(pos, safe, customY = null) {
+  if (customY != null) return Math.round(H * clampY(customY, safe));
   if (pos === 'top') return Math.max(TOP_Y, safe.top + 40) + LINE_H / 2;
   if (pos === 'middle') return H / 2;
   return H - safe.bottom - 30 - LINE_H / 2;
 }
 
-function buildAss({ project, style: baseStyle, platform }) {
+function buildAss({ project, style: baseStyle, platform, fonts = [] }) {
   const style = applyLook(baseStyle, project.look);
   const maxChars = platform.maxChars || 14;
   const head = [
     '[Script Info]', 'ScriptType: v4.00+', `PlayResX: ${W}`, `PlayResY: ${H}`, 'WrapStyle: 2', 'ScaledBorderAndShadow: yes', '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    styleLine('Sub', familyFor(style.subs.font, platform), style.subs),
-    styleLine('Hook', familyFor(style.title.font, platform), style.title),
+    styleLine('Sub', familyFor(style.subs.font, platform, fonts), style.subs),
+    styleLine('Hook', familyFor(style.title.font, platform, fonts), style.title),
     '', '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
   ];
   const events = [];
   const hook = project.hook || {};
   const hookOn = !!hook.text && hook.until > 0;
-  const hookY = Math.round(H * ((style.title && style.title.y) || 0.2));
+  const hookY = Math.round(H * clampY(style.title.y || 0.2, platform.safe));
   if (hookOn) {
     const y = hookY;
-    const lines = wrapText(hook.text, hookChars(maxChars)).map(escapeText).join('\\N');
+    const lines = markupLines(wrapText(hook.text, hookChars(maxChars)), style.title.color, style.title.accent);
     events.push(`Dialogue: 1,${assTime(0)},${assTime(hook.until)},Hook,,0,0,0,,{\\an5\\pos(${W / 2},${y})}${lines}`);
   }
   const defaultPos = project.subs?.position || 'bottom';
+  // 스튜디오에서 끌어 옮긴 높이는 따로 위치를 정하지 않은 자막에만.
+  const customY = style.subs.y;
   for (const c of placeCaptions(project.cuts, project.subs?.items || [])) {
     if (!c.text) continue;
     const pos = c.pos || defaultPos;
+    const ownY = !c.pos && customY != null ? customY : null;
     // 후킹 문구와 같은 높이면 자막은 후킹이 끝난 뒤에 나온다(겹쳐 읽히지 않게).
-    const t0 = hookOn && Math.abs(capCenterY(pos, platform.safe) - hookY) < HOOK_CLEAR ? Math.max(c.t0, hook.until) : c.t0;
+    const t0 = hookOn && Math.abs(capCenterY(pos, platform.safe, ownY) - hookY) < HOOK_CLEAR ? Math.max(c.t0, hook.until) : c.t0;
     if (c.t1 - t0 < 0.05) continue;
-    const lines = wrapText(c.text, maxChars).map(escapeText).join('\\N');
-    events.push(`Dialogue: 0,${assTime(t0)},${assTime(c.t1)},Sub,,0,0,0,,${posTag(pos, platform.safe)}${lines}`);
+    const lines = markupLines(wrapText(c.text, maxChars), style.subs.color, style.subs.accent);
+    const tag = ownY != null ? `{\\an5\\pos(${W / 2},${capCenterY(pos, platform.safe, ownY)})}` : posTag(pos, platform.safe);
+    events.push(`Dialogue: 0,${assTime(t0)},${assTime(c.t1)},Sub,,0,0,0,,${tag}${lines}`);
   }
   return `${[...head, ...events].join('\n')}\n`;
 }
 
-module.exports = { buildAss, capCenterY, HOOK_CLEAR, wrapText, assColor, assTime, escapeText };
+module.exports = { buildAss, capCenterY, clampY, HOOK_CLEAR, wrapText, assColor, assTime, escapeText };

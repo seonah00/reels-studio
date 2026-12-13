@@ -76,7 +76,7 @@ function renderCutsTab(el) {
   el.replaceChildren(
     h('div', { class: 'tab-head' }, h('h2', {}, '컷'), h('span', { class: 'hint' }, `${list.length}개 · ${before.toFixed(1)}초 → ${after.toFixed(1)}초`),
       orderChanged() ? h('button', { class: 'ghost small', onclick: () => commit((e) => { e.order = null; }) }, '순서 원래대로') : null),
-    h('p', { class: 'hint' }, '눌러서 그 컷으로 이동 · ↑↓ 순서 바꾸기 · ✎ 이 컷에 메모. 빠진 장면은 대본·원본 탭에서 넣어요.'),
+    h('p', { class: 'hint' }, '눌러서 그 컷으로 이동 · ↑↓ 순서 · ✂ 길이 · ✎ 메모. 빠진 장면은 대본·원본 탭에서 넣어요.'),
     ...list.map((c, i) => {
       const removed = E().removeCuts.includes(c.name);
       if (!removed) shown += 1;
@@ -96,6 +96,7 @@ function renderCutsTab(el) {
       h('div', { class: 'acts' },
         h('button', { class: 'ghost tiny', title: '위로', 'aria-label': `${c.name} 위로`, disabled: i === 0 || isReadonly(), onclick: stop(() => moveCut(c.name, -1)) }, '↑'),
         h('button', { class: 'ghost tiny', title: '아래로', 'aria-label': `${c.name} 아래로`, disabled: i === list.length - 1 || isReadonly(), onclick: stop(() => moveCut(c.name, 1)) }, '↓'),
+        h('button', { class: `ghost tiny wide2 ${c.trimmed ? 'on-trim' : ''}`, title: '컷 시작·끝 늘이고 줄이기', disabled: isReadonly(), onclick: stop(() => openTrim(c)) }, c.trimmed ? '✂ 바꿈' : '✂ 길이'),
         h('button', { class: 'ghost tiny wide2', title: '이 컷에 메모', onclick: stop(() => openCutMemo(c)) }, memos.some((m) => !m.done) ? `✎ ${memos.filter((m) => !m.done).length}` : '✎ 메모'),
         c.added
           ? h('button', { class: 'ghost tiny wide2 danger', onclick: stop(() => commit((e) => { e.addCuts = e.addCuts.filter((a) => a.name !== c.name); e.order = e.order && e.order.filter((n) => n !== c.name); })) }, '추가 취소')
@@ -105,6 +106,65 @@ function renderCutsTab(el) {
     }),
   );
   onTickTabs();
+}
+
+// ---------- 컷 길이: 시작·끝을 0.1초·0.5초씩 ----------
+
+const TRIM_MIN = 0.2;
+function openTrim(c) {
+  const base = c.added ? null : S.base.cuts.find((x) => x.name === c.name);
+  const srcDur = S.B.sources?.[c.clip]?.duration || c.start + c.dur + 5;
+  let s = c.start;
+  let e = c.start + c.dur;
+  const v = h('video', { src: proxyUrl(c.clip), muted: true, playsinline: true, preload: 'auto' });
+  const info = h('p', { class: 'trim-info' });
+  const clamp = () => {
+    s = Math.max(0, Math.min(s, e - TRIM_MIN));
+    e = Math.min(srcDur, Math.max(e, s + TRIM_MIN));
+  };
+  const draw = (which) => {
+    clamp();
+    info.textContent = `원본 ${c.clip} ${s.toFixed(1)}~${e.toFixed(1)}초 · 길이 ${(e - s).toFixed(1)}초 (처음 ${c.dur.toFixed(1)}초)`;
+    try { v.currentTime = which === 'end' ? Math.max(s, e - 0.05) : s; } catch { /* 아직 안 열림 */ }
+  };
+  v.addEventListener('timeupdate', () => { if (!v.paused && v.currentTime >= e) { v.pause(); v.currentTime = s; } });
+  v.addEventListener('loadedmetadata', () => draw('start'), { once: true });
+  const step = (which, d) => h('button', { class: 'ghost small', onclick: () => { if (which === 'start') s += d; else e += d; draw(which); } },
+    `${d > 0 ? '+' : '−'}${Math.abs(d)}`);
+  const row = (label, which) => h('div', { class: 'trim-row' }, h('b', {}, label),
+    step(which, -0.5), step(which, -0.1), h('span', { class: 'grow' }), step(which, 0.1), step(which, 0.5));
+  const save = () => {
+    clamp();
+    const start = +s.toFixed(2);
+    const dur = +(e - s).toFixed(2);
+    closeModal();
+    commit((ed) => {
+      if (c.added) {
+        const a = ed.addCuts.find((x) => x.name === c.name);
+        if (a) { a.start = start; a.dur = dur; }
+        return;
+      }
+      const same = base && Math.abs(base.start - start) < 0.005 && Math.abs(base.dur - dur) < 0.005;
+      ed.trims = { ...(ed.trims || {}) };
+      if (same) delete ed.trims[c.name]; else ed.trims[c.name] = { start, dur };
+    });
+    toast(`${c.name} 길이를 ${dur.toFixed(1)}초로 바꿨어요`);
+  };
+  openModal(
+    h('h2', {}, `${c.name} 컷 길이`),
+    h('p', { class: 'hint' }, '시작을 −로 당기면 앞을 더 보여 주고, +로 밀면 앞을 잘라요. 끝도 같아요. 자막은 원본 시간에 붙어 있어서 그대로 따라가요.'),
+    h('div', { class: 'trim-player' }, v),
+    info,
+    row('시작', 'start'),
+    row('끝', 'end'),
+    h('div', { class: 'foot' },
+      base ? h('button', { class: 'ghost', onclick: () => { s = base.start; e = base.start + base.dur; draw('start'); } }, '처음 길이로') : null,
+      h('span', { class: 'grow' }),
+      h('button', { class: 'ghost', onclick: () => { v.currentTime = s; v.play().catch(() => {}); } }, '▶ 이 구간 보기'),
+      h('button', { class: 'ghost', onclick: closeModal }, '닫기'),
+      h('button', { class: 'dark', onclick: save }, '적용')),
+  );
+  draw('start');
 }
 
 // 컷 메모의 시간: 렌더된 영상(원래대로)에서 그 컷이 시작하는 곳. 새로 넣은 컷이면 앞 컷이 끝나는 곳.
@@ -380,7 +440,8 @@ function hookSection() {
     h('p', { class: 'hint' }, opts.length ? 'Claude가 만든 예시예요. 누르면 "고친 대로" 첫 화면에 보여요.' : '아직 예시가 없어요. "다른 안 더 받기"로 Claude에게 받아 보세요.'),
     ...opts.map((o) => h('button', { class: `hook-opt ${hk.text === o.text ? 'on' : ''}`, onclick: () => setHook({ text: o.text, ko: o.ko || '' }) },
       h('b', {}, o.text), P().lang !== 'ko' && o.ko ? h('span', { class: 'ko' }, o.ko) : null, o.why ? h('small', {}, o.why) : null)),
-    h('div', { class: 'src-row' }, h('span', { class: 'hint' }, '직접 고치기'), input),
+    h('div', { class: 'src-row' }, h('span', { class: 'hint' }, '직접 고치기'), input,
+      markButton(input, (v) => setHook({ text: v, ko: P().lang === 'ko' ? v.replace(/\n/g, ' ') : hk.ko }))),
     P().lang !== 'ko' && hk.ko ? h('span', { class: 'ko' }, hk.ko) : null,
     h('div', { class: 'src-row' }, h('span', { class: 'hint' }, '보이는 시간'), until,
       hookChanged() ? h('button', { class: 'ghost small', onclick: () => setHook(clone(S.base.hook)) }, '원래대로') : null),
@@ -395,8 +456,16 @@ function renderCapsTab(el) {
   el.replaceChildren(
     hookSection(),
     h('div', { class: 'tab-head' }, h('h2', {}, '말자막'), h('span', { class: 'grow' }), h('span', { class: 'hint' }, '기본 위치'),
-      posSeg(E().subsPosition, (v) => commit((e) => { e.subsPosition = v || 'bottom'; }), false)),
-    h('p', { class: 'hint' }, '고친 글자는 "고친 대로" 보기에서 영상 위에 보여요(모양은 렌더 뒤 확인). 칸 안에서 커서를 둔 곳으로 나누기.'),
+      posSeg(E().subsPosition, (v) => commit((e) => {
+        e.subsPosition = v || 'bottom';
+        // 위·가운데·아래를 다시 고르면 끌어 옮긴 높이는 지운다.
+        if (e.look?.subs?.y != null) {
+          delete e.look.subs.y;
+          if (!Object.keys(e.look.subs).length) delete e.look.subs;
+          if (!Object.keys(e.look).length) e.look = null;
+        }
+      }), false)),
+    h('p', { class: 'hint' }, '고친 글자는 "고친 대로" 보기에서 영상 위에 보여요. 낱말을 끌어서 고르고 [강조]를 누르면 강조색(스타일 탭에서 바꿈)으로 나와요. 높이는 영상 위 자막을 끌어서 옮겨요.'),
     ...(caps.length ? [] : [h('p', { class: 'hint' }, '말자막이 없어요.')]),
     ...caps.map((c, i) => {
       const b = base.find((x) => x.id === c.id);
@@ -412,6 +481,7 @@ function renderCapsTab(el) {
         c.gone ? h('div', { class: 'tools' }, h('span', { class: 'hint' }, '앞 자막과 합쳐졌어요')) :
         h('div', { class: 'tools' },
           posSeg(c.pos, (v) => commit((e) => { e.captions.find((x) => x.id === c.id).pos = v; }), true),
+          markButton(input, (v) => { if (v.replace(/\*/g, '').trim()) commit((e) => { e.captions.find((x) => x.id === c.id).text = v; }); }),
           h('span', { class: 'grow' }),
           h('button', { class: 'ghost small', disabled: !next || next.clip !== c.clip, title: next && next.clip !== c.clip ? '다른 원본 자막과는 못 합쳐요' : '',
             onclick: () => commit((e) => {
@@ -462,6 +532,21 @@ function renderStyleTab(el) {
   );
 }
 
+// 고른 글자를 *…* 로 감싸 강조(이미 감싼 것을 고르면 풀기). 바뀐 글자를 돌려준다.
+function toggleMark(field) {
+  const { value, selectionStart: a, selectionEnd: b } = field;
+  if (a == null || a === b) { toast('강조할 낱말을 끌어서 고른 다음 눌러 주세요.'); return null; }
+  const sel = value.slice(a, b);
+  const wrapped = value[a - 1] === '*' && value[b] === '*';
+  if (wrapped) return value.slice(0, a - 1) + sel + value.slice(b + 1);
+  if (/^\*.*\*$/.test(sel)) return value.slice(0, a) + sel.slice(1, -1) + value.slice(b);
+  return `${value.slice(0, a)}*${sel.replace(/\*/g, '')}*${value.slice(b)}`;
+}
+
+const markButton = (field, onText) => h('button', { class: 'ghost small mark-btn', title: '고른 낱말을 강조색으로 (*낱말*)',
+  onmousedown: (ev) => ev.preventDefault(),
+  onclick: () => { const v = toggleMark(field); if (v != null) onText(v); } }, h('em', { class: 'hl-dot' }, '강'), '조');
+
 // ---------- 글자 모양: 글꼴·크기·색·외곽선·상자 ----------
 
 const SWATCHES = ['#FFFFFF', '#000000', '#FFE600', '#FFF4A3', '#FF5A5F', '#FF8FB1', '#7CC8FF', '#3DDC84'];
@@ -503,10 +588,56 @@ function lookSlider(label, value, [lo, hi], onLive) {
   return h('label', { class: 'look-row' }, h('span', {}, label), input, out);
 }
 
+const FONT_VIEWS = { ko: '한국어', en: 'English', zh: '中文' };
+const FONT_SAMPLE = { ko: '오늘 고른 Aa', en: 'My pick today', zh: '今天选的防晒' };
+const LANG_ONLY = (f) => `${f.langs.filter((l) => l !== 'en').map((l) => FONT_VIEWS[l]).join('·') || 'English'} 전용`;
+
+async function fetchFonts() {
+  S.fetchingFonts = true;
+  renderTabs();
+  try {
+    const res = await fetch('/api/fonts/fetch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || !body.ok) throw new Error(body.error || '글꼴을 받지 못했어요.');
+    S.fonts = body.data.fonts;
+    loadFontFaces();
+    const left = S.fonts.filter((f) => !f.have && !f.custom).length;
+    toast(left ? `${left}개는 못 받았어요. 인터넷 연결을 확인해 주세요.` : '글꼴을 모두 받았어요.');
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    S.fetchingFonts = false;
+    renderTabs();
+  }
+}
+
+async function uploadFont(file, part) {
+  if (!file) return;
+  if (!/\.(ttf|otf)$/i.test(file.name)) { toast('.ttf 또는 .otf 파일만 넣을 수 있어요.'); return; }
+  toast('글꼴을 넣는 중…');
+  try {
+    const res = await fetch(`/api/fonts?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || !body.ok) throw new Error(body.error || '글꼴을 넣지 못했어요.');
+    S.fonts = body.data.fonts;
+    loadFontFaces();
+    const f = body.data.font;
+    if (f.langs.includes(P().lang)) { setLook(part, { font: f.id }); toast(`${f.family} 글꼴을 넣고 골랐어요.`); } else {
+      S.fontView = f.langs.find((l) => l !== 'en') || 'en';
+      renderTabs();
+      toast(`${f.family}를 넣었어요. ${P().langLabel} 글자가 없어서 이 영상엔 못 써요.`);
+    }
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
 function lookPanel() {
   const part = S.lookPart;
   const st = effStyle(E().style)[part];
-  const fonts = S.fonts.filter((f) => f.langs.includes(P().lang));
+  const lang = P().lang;
+  const view = S.fontView || lang;
+  const fonts = S.fonts.filter((f) => f.langs.includes(view));
   const lim = Look.LIMITS;
   const changed = !!E().look;
   return h('section', { class: 'look-panel' },
@@ -514,14 +645,32 @@ function lookPanel() {
       h('div', { class: 'seg mini' }, ...Object.entries(LOOK_PARTS).map(([k, label]) =>
         h('button', { class: part === k ? 'on' : '', onclick: () => { S.lookPart = k; renderTabs(); } }, label)))),
     h('p', { class: 'hint' }, `고른 스타일 위에 덮어써요. [고친 대로]에서 바로 보이고, 다시 렌더하면 영상에 들어가요.${part === 'title' ? ' 후킹 문구는 첫 화면에 보일 때만 미리보기에 나와요.' : ''}`),
-    h('h3', { class: 'look-h' }, '글꼴'),
-    h('div', { class: 'font-list' }, ...fonts.map((f) => h('button', { class: `font-opt ${st.font === f.id || (!st.font && f.family === P().font) ? 'on' : ''}`,
-      onclick: () => setLook(part, { font: f.family === P().font ? null : f.id }) },
-      h('span', { class: 'font-sample', style: { fontFamily: fontCss(f.id) } }, P().lang === 'zh' ? '今天选的' : '오늘 고른 Aa'),
-      h('small', {}, f.label, f.have ? '' : ' · 렌더할 때 받아요')))),
+    h('div', { class: 'tab-head' }, h('h3', { class: 'look-h' }, '글꼴'), h('span', { class: 'grow' }),
+      h('div', { class: 'seg mini' }, ...Object.entries(FONT_VIEWS).map(([k, label]) =>
+        h('button', { class: view === k ? 'on' : '', onclick: () => { S.fontView = k; renderTabs(); } }, label)))),
+    view !== lang ? h('p', { class: 'hint' }, `${FONT_VIEWS[view]} 글꼴 구경 중이에요. 이 영상(${P().langLabel} 자막)에 없는 글자는 기본 글꼴로 나와서, ${P().langLabel} 글자가 있는 글꼴만 고를 수 있어요.`) : null,
+    h('div', { class: 'font-list' }, ...fonts.map((f) => {
+      const usable = f.langs.includes(lang);
+      return h('button', { class: `font-opt ${st.font === f.id || (!st.font && f.family === P().font) ? 'on' : ''} ${usable ? '' : 'off'}`, disabled: !usable,
+        title: usable ? '' : `${P().langLabel} 글자가 없는 글꼴이에요`,
+        onclick: () => setLook(part, { font: f.family === P().font ? null : f.id }) },
+        h('span', { class: `font-sample ${f.have ? '' : 'pending'}`, style: { fontFamily: fontCss(f.id, true) } }, FONT_SAMPLE[view]),
+        h('small', {}, f.label, f.have ? '' : ' · 렌더할 때 받아요', usable ? '' : ` · ${LANG_ONLY(f)}`));
+    }),
+      h('label', { class: 'font-opt add-font', title: '.ttf 또는 .otf 파일' }, h('span', { class: 'font-sample' }, '+'), h('small', {}, '내 글꼴 넣기 (.ttf·.otf)'),
+        h('input', { type: 'file', accept: '.ttf,.otf', hidden: true, onchange: (ev) => uploadFont(ev.target.files[0], part) }))),
+    S.fonts.some((f) => !f.have && !f.custom) ? h('div', { class: 'src-row' },
+      h('span', { class: 'hint grow' }, '흐린 견본은 아직 안 받은 글꼴이에요(렌더할 때 자동으로 받아요).'),
+      h('button', { class: 'ghost small', disabled: !!S.fetchingFonts, onclick: fetchFonts }, S.fetchingFonts ? '받는 중…' : '글꼴 미리 받기')) : null,
+    h('p', { class: 'hint' }, '내 글꼴은 이 컴퓨터의 작업 폴더에만 복사돼요. 글꼴마다 사용 허락이 달라요: 영상에 써도 되는(상업용 가능) 글꼴인지 확인해 주세요.'),
     lookSlider('크기', st.size || 60, lim[part].size, (v, live) => setLook(part, { size: v }, live)),
     h('h3', { class: 'look-h' }, '글자 색'),
     swatchRow(st.color, (c) => setLook(part, { color: c })),
+    h('h3', { class: 'look-h' }, '강조색 ', h('span', { class: 'hint' }, '— 자막·훅 탭에서 [강조]한 낱말')),
+    swatchRow(st.accent, (c) => setLook(part, { accent: c })),
+    h('h3', { class: 'look-h' }, '높이'),
+    h('div', { class: 'src-row' }, h('span', { class: 'hint grow' }, st.y != null ? `화면 위에서 ${Math.round(clampY(st.y) * 100)}% — [고친 대로]에서 영상 위 글자를 끌어 옮겨요` : '[고친 대로]에서 영상 위 글자를 위아래로 끌어 옮겨요'),
+      st.y != null && E().look?.[part]?.y != null ? h('button', { class: 'ghost small', onclick: () => setLook(part, { y: null }) }, '원래 높이') : null),
     h('h3', { class: 'look-h' }, '자막 상자'),
     h('div', { class: 'src-row' },
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!st.box, onchange: (ev) => setLook(part, { box: ev.target.checked }) }), ' 글자 뒤에 색 상자'),

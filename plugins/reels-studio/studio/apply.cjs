@@ -40,7 +40,12 @@ function captionsForAdded(adds, items, wordsOf, lang) {
 
 function applyEdits(base, edits, { wordsOf = () => [], name }) {
   const report = [];
-  let cuts = removeCutsByName(base.cuts, edits.removeCuts.map((r) => r.cut));
+  // 길이를 먼저 바꾸고(이름은 그대로) 그다음 빼기·넣기·순서.
+  const trims = new Map(edits.trimCuts.map((t) => [t.cut, t]));
+  const trimmed = base.cuts.map((c) => (trims.has(c.name) ? { ...c, start: trims.get(c.name).start, dur: trims.get(c.name).dur } : c));
+  const nTrim = base.cuts.filter((c) => trims.has(c.name)).length;
+  if (nTrim) report.push(`컷 길이 ${nTrim}개 바꿈`);
+  let cuts = removeCutsByName(trimmed, edits.removeCuts.map((r) => r.cut));
   if (edits.removeCuts.length) report.push(`컷 ${edits.removeCuts.length}개 뺌`);
   // 넣기를 먼저(넣을 자리 이름이 그대로일 때), 낱말 빼기는 그 다음(넣은 컷 안의 낱말도 빠지게). 스튜디오 화면과 같은 순서.
   const known = new Set(Object.keys(base.sources));

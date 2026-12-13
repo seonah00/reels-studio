@@ -44,3 +44,17 @@ test('captions use the chosen font, size and box in the subtitle file', () => {
   assert.match(hook, /^Style: Hook,Nanum Pen,104,/);
   assert.deepEqual(lookFonts(project).map((f) => f.id), ['black-han-sans', 'nanum-pen']);
 });
+
+test('marked words get the highlight colour and dragged heights stay inside the safe area', () => {
+  const project = { cuts: [{ name: 'a1', clip: 'a', start: 0, dur: 3 }], subs: { items: [{ id: 's1', clip: 'a', s: 0, e: 1, text: '이건 *진짜 좋아요*' }, { id: 's2', clip: 'a', s: 1, e: 2, text: '위', pos: 'top' }] },
+    hook: { text: '', until: 0 }, look: { subs: { y: 0.99 <= 0.95 ? 0.99 : 0.95, accent: '#FF0000' } } };
+  const ass = buildAss({ project, style: STYLE, platform: KO });
+  const ev = ass.split('\n').filter((l) => l.startsWith('Dialogue'));
+  assert.match(ev[0], /\{\\1c&H0000FF&\}진짜 좋아요\{\\1c&HFFFFFF&\}/);
+  const y = +/\\pos\(540,(\d+)\)/.exec(ev[0])[1];
+  assert.equal(y, 1920 - 380 - 60); // 안전 영역 아래 끝에서 멈춤
+  assert.doesNotMatch(ev[1], /pos\(540,1480\)/); // 따로 위치를 정한 자막은 그대로
+  assert.equal(validateLook({ subs: { y: 0.5, accent: '#00ff00' } }, fail).subs.accent, '#00FF00');
+  assert.throws(() => validateLook({ subs: { y: 2 } }, fail), /0.05~0.95/);
+  assert.ok(validateLook({ subs: { font: 'my-dear-font' } }, fail));
+});

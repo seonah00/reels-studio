@@ -3,10 +3,12 @@
 // 두 운영체제가 같은 글꼴로 자막을 그리게 하려고 시스템 글꼴 대신 이 파일을 쓴다.
 // 기본 글꼴(Noto Sans KR·SC)은 꼭 받고, 스튜디오 "글자 모양"에서 고르는 글꼴은 받을 수 있는 만큼 받는다.
 // 실행: node fonts.cjs <작업 폴더> [--check]
+//       node fonts.cjs <작업 폴더> --add <글꼴 파일.ttf|otf>   (내 글꼴 넣기: 복사해서 fonts/my-fonts.json에 더함)
 const fs = require('node:fs');
 const path = require('node:path');
 
 const { FONT_LIST } = require('./lib/look.cjs');
+const { addCustomFont } = require('./lib/fontfile.cjs');
 
 const FONTS = FONT_LIST.filter((f) => f.required);
 const EXTRA = FONT_LIST.filter((f) => !f.required);
@@ -17,7 +19,7 @@ const LICENSES = [
 
 const hasFont = (root, f) => {
   try {
-    return fs.statSync(path.join(root, 'fonts', f.file)).size >= f.minBytes;
+    return fs.statSync(path.join(root, 'fonts', f.file)).size >= (f.minBytes || 1);
   } catch {
     return false;
   }
@@ -66,6 +68,17 @@ async function ensureFonts(root, log = () => {}, { extra = true, only = null } =
 
 if (require.main === module) {
   const root = path.resolve(process.argv[2] || '.');
+  const addAt = process.argv.indexOf('--add');
+  if (addAt > 0) {
+    try {
+      const f = addCustomFont(root, process.argv[addAt + 1] || '');
+      console.log(JSON.stringify({ ok: true, font: f }));
+    } catch (err) {
+      console.error(err.message);
+      process.exit(1);
+    }
+    return;
+  }
   if (process.argv.includes('--check')) {
     const miss = missingFonts(root);
     console.log(JSON.stringify({ ok: miss.length === 0, missing: miss.map((f) => f.file) }));

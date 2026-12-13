@@ -156,3 +156,47 @@ test('doctor report hides home folder, user name, emails and keys', () => {
   assert.equal((out.match(/<키>/g) || []).length, 2);
   assert.equal(scrub('D:\\홍길동 작업\\.venv', 'D:\\홍길동 작업'), '<작업 폴더>\\.venv');
 });
+
+// 글꼴 읽기에 필요한 표(name·cmap)만 든 아주 작은 글꼴 파일.
+function tinyFont(family, from = 0x61, to = 0x7a) {
+  const nameStr = Buffer.from(family, 'utf16le').swap16();
+  const name = Buffer.alloc(6 + 12 + nameStr.length);
+  name.writeUInt16BE(0, 0); name.writeUInt16BE(1, 2); name.writeUInt16BE(18, 4);
+  [3, 1, 0x409, 1, nameStr.length, 0].forEach((v, k) => name.writeUInt16BE(v, 6 + k * 2));
+  nameStr.copy(name, 18);
+  const seg = Buffer.alloc(16 + 4 * 2 * 2);
+  seg.writeUInt16BE(4, 0); seg.writeUInt16BE(seg.length, 2); seg.writeUInt16BE(4, 6);
+  seg.writeUInt16BE(to, 14); seg.writeUInt16BE(0xffff, 16); // 끝
+  seg.writeUInt16BE(from, 20); seg.writeUInt16BE(0xffff, 22); // 시작
+  const cmap = Buffer.concat([Buffer.from([0, 0, 0, 1, 0, 3, 0, 1, 0, 0, 0, 12]), seg]);
+  const head = Buffer.alloc(12 + 2 * 16);
+  head.writeUInt32BE(0x00010000, 0); head.writeUInt16BE(2, 4);
+  let off = head.length;
+  [['cmap', cmap], ['name', name]].forEach(([tag, b], k) => {
+    head.write(tag, 12 + k * 16, 'latin1'); head.writeUInt32BE(off, 12 + k * 16 + 8); head.writeUInt32BE(b.length, 12 + k * 16 + 12);
+    off += b.length;
+  });
+  return Buffer.concat([head, cmap, name]);
+}
+
+test('a font file chosen in the page is copied into the workspace and listed', () => withServer(async ({ base, root }) => {
+  const res = await fetch(`${base}/api/fonts?name=Test.ttf`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', Origin: base }, body: tinyFont('Tiny Test') });
+  assert.equal(res.status, 201);
+  const got = (await res.json()).data;
+  assert.equal(got.font.family, 'Tiny Test');
+  assert.deepEqual(got.font.langs, ['en']);
+  assert.ok(got.fonts.some((f) => f.id === got.font.id && f.custom));
+  assert.ok(fs.existsSync(path.join(root, 'fonts', got.font.file)));
+  const listed = (await (await fetch(`${base}/api/project?video=${V2}`)).json()).data.fonts;
+  assert.ok(listed.some((f) => f.id === 'my-tiny-test' && f.have));
+  const served = await fetch(`${base}/fonts/${got.font.file}`);
+  assert.equal(served.status, 200);
+}));
+
+test('font upload refuses other file types and other content types', () => withServer(async ({ base }) => {
+  const o = { Origin: base, 'Content-Type': 'application/octet-stream' };
+  assert.equal((await fetch(`${base}/api/fonts?name=x.txt`, { method: 'POST', headers: o, body: 'hello' })).status, 400);
+  assert.equal((await fetch(`${base}/api/fonts?name=x.ttf`, { method: 'POST', headers: o, body: 'hello world, not a font' })).status, 400);
+  assert.equal((await fetch(`${base}/api/fonts?name=x.ttf`, { method: 'POST', headers: { ...o, 'Content-Type': 'text/plain' }, body: 'x' })).status, 415);
+  assert.equal((await fetch(`${base}/api/fonts?name=x.ttf`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: tinyFont('A') })).status, 403);
+}));
