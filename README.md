@@ -7,6 +7,7 @@ Claude Code 플러그인이에요. 휴대폰으로 찍은 원본을 넣으면 **
 ## 시작하기
 1. 따라 하기(설치부터 첫 영상까지): **[Mac](docs/guide-mac.md)** · **[Windows](docs/guide-windows.md)**
 2. 기능 모음: [usage.md](docs/usage.md)
+3. 두 번째 영상부터 보는 한 장 요약: [quick-start.md](docs/quick-start.md)
 
 설치가 끝난 뒤 Claude 앱 Code 탭에서:
 
